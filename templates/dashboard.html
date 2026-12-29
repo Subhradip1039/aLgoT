@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hybrid 9-21-50 Swing Signal Dashboard</title>
+  <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --button-bg: #334155;
+      --button-border: #475569;
+      --button-hover: #475569;
+      --input-bg: #0f172a;
+    }
+    :root[data-theme="teal-light"] {
+      --bg: #f0fdfa;
+      --card: #ffffff;
+      --border: #99f6e4;
+      --text: #134e4a;
+      --muted: #0f766e;
+      --accent: #0f766e;
+      --green: #15803d;
+      --button-bg: #ccfbf1;
+      --button-border: #5eead4;
+      --button-hover: #99f6e4;
+      --input-bg: #ffffff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    header {
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 1.2rem; }
+    .badge-zero {
+      background: color-mix(in srgb, var(--green) 20%, var(--card));
+      color: var(--green);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+    main { max-width: 1320px; margin: 0 auto; padding: 20px 24px 48px; }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .stat-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 18px;
+    }
+    .stat-label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; }
+    .stat-val { font-size: 1.55rem; font-weight: 700; margin-top: 4px; }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+      margin-bottom: 22px;
+    }
+    .panel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .panel-header h2 { margin: 0; font-size: 1.05rem; }
+    .legend { font-size: 0.82rem; color: var(--muted); display: flex; gap: 14px; flex-wrap: wrap; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
+    #chart-container { width: 100%; height: 380px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { padding: 10px 8px; text-align: left; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; }
+    tr:hover { background: rgba(255, 255, 255, 0.03); }
+    .tag {
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+    .tag-entry { background: rgba(34, 197, 94, 0.18); color: #86efac; }
+    .tag-exit { background: rgba(239, 68, 68, 0.18); color: #fca5a5; }
+    .btn {
+      background: var(--button-bg);
+      color: var(--text);
+      border: 1px solid var(--button-border);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 0.78rem;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-block;
+    }
+    .btn:hover { background: var(--button-hover); }
+    .btn-primary { background: #0284c7; border-color: #0369a1; }
+    .btn-primary:hover { background: #0369a1; }
+    .btn-danger { background: #991b1b; border-color: #7f1d1d; }
+    .btn-danger:hover { background: #7f1d1d; }
+    .tabs a { margin-left: 6px; }
+    .tabs a.active { background: #0284c7; border-color: #0369a1; }
+    .inline-form { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    input[type="text"], input[type="number"], input[type="date"] {
+      background: var(--input-bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 5px 8px;
+      font-size: 0.8rem;
+      width: 105px;
+    }
+    .pos-green { color: var(--green); font-weight: 600; }
+    .pos-red { color: var(--red); font-weight: 600; }
+    .notice { padding: 10px 12px; border: 1px solid #0369a1; background: rgba(2, 132, 199, 0.15); border-radius: 8px; margin-bottom: 18px; }
+    .warning { padding: 10px 12px; border: 1px solid #92400e; background: rgba(245, 158, 11, 0.12); border-radius: 8px; margin-bottom: 18px; }
+    .control-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .control-card { border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
+    .control-card h3 { margin: 0 0 8px; font-size: 0.95rem; }
+    .control-card p { color: var(--muted); font-size: 0.82rem; margin: 0 0 10px; }
+    .control-card input[type="text"], .control-card input[type="password"] { width: 100%; margin-bottom: 8px; }
+    .script-table { max-height: 420px; overflow: auto; }
+    .status-active { color: var(--green); font-weight: 600; }
+    .status-inactive { color: var(--muted); }
+    .theme-switcher { display: inline-flex; gap: 6px; align-items: center; }
+    .theme-switcher-label { color: var(--muted); font-size: 0.78rem; }
+    .theme-switcher .btn.active { background: var(--accent); color: #ffffff; border-color: var(--accent); }
+    .action-output-window {
+      position: fixed;
+      z-index: 1000;
+      top: 22px;
+      right: 22px;
+      width: min(760px, calc(100vw - 44px));
+      max-height: calc(100vh - 44px);
+      padding: 16px;
+      background: #ffffff;
+      color: #15803d;
+      border: 2px solid #22c55e;
+      border-radius: 10px;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
+    }
+    .action-output-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 10px;
+      font-weight: 700;
+    }
+    .action-output-window pre {
+      max-height: calc(100vh - 125px);
+      margin: 0;
+      overflow: auto;
+      white-space: pre-wrap;
+      font: 0.78rem/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #15803d;
+    }
+    .action-output-close {
+      border: 1px solid #16a34a;
+      border-radius: 5px;
+      padding: 3px 8px;
+      background: #f0fdf4;
+      color: #166534;
+      cursor: pointer;
+    }
+    .chart-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 900;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 22px;
+      background: rgba(2, 6, 23, 0.72);
+    }
+    .chart-modal-content {
+      width: min(1240px, 100%);
+      height: min(760px, calc(100vh - 44px));
+      padding: 18px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: 0 18px 55px rgba(0, 0, 0, 0.45);
+    }
+    .chart-modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+    .chart-modal-header h2 { margin: 0; font-size: 1.05rem; }
+    .chart-modal-close {
+      border: 1px solid var(--button-border);
+      border-radius: 5px;
+      padding: 4px 10px;
+      background: var(--button-bg);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .chart-modal-legend { color: var(--muted); font-size: 0.78rem; margin-bottom: 8px; }
+    #chart-container { width: 100%; height: calc(100% - 54px); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Hybrid 9-21-50 Swing Signal Dashboard</h1>
+      <div style="color: var(--muted); font-size: 0.82rem;">Source of truth: <code>data/trading_signals.db</code></div>
+    </div>
+    <div class="theme-switcher">
+      <span class="theme-switcher-label">Theme</span>
+      <button type="button" class="btn active" data-theme-choice="dark">Dark</button>
+      <button type="button" class="btn" data-theme-choice="teal-light">Teal white</button>
+      <span class="badge-zero">ZERO-EXECUTION SIGNAL REVIEW</span>
+    </div>
+  </header>
+
+  <main>
+    {% if message %}<div class="notice">{{ message }}</div>{% endif %}
+    {% if action_id %}
+    <div class="action-output-window" id="action-output-window">
+      <div class="action-output-header">
+        <span id="action-status">Background action is starting...</span>
+        <button type="button" class="action-output-close" onclick="document.getElementById('action-output-window').remove()">Close</button>
+      </div>
+      <pre id="action-output">Waiting for output...</pre>
+    </div>
+    {% endif %}
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Triggers and Runtime Settings</h2>
+        <span class="badge-zero">{{ "INDmoney token loaded" if token_loaded else "INDmoney token not loaded" }}</span>
+      </div>
+      <div class="control-grid">
+        <div class="control-card">
+          <h3>Refresh Screener Universe</h3>
+          <p>Fetches Screener constituents into the SQLite table you provide. This performs live browser requests.</p>
+          <form method="post" action="/actions/sync-screener">
+            <label for="screener-url">Screener URL</label>
+            <input id="screener-url" type="text" name="screener_url" placeholder="Default: Nifty 200" />
+            <label for="screener-table-name">SQLite table name</label>
+            <input id="screener-table-name" type="text" name="table_name" value="{{ default_scan_table }}" pattern="[A-Za-z_][A-Za-z0-9_]*" required />
+            <button type="submit" class="btn btn-primary">Fetch Symbols from Screener.in</button>
+          </form>
+        </div>
+        <div class="control-card">
+          <h3>Run Daily Signal Scan</h3>
+          <p>Runs <code>run_daily.py --table-name ...</code> in the background with paper-position tracking disabled. It fetches INDmoney data and writes signals to SQLite.</p>
+          <form method="post" action="/actions/run-daily">
+            <label for="daily-table-name">SQLite symbol table</label>
+            <input id="daily-table-name" type="text" name="table_name" value="{{ default_scan_table }}" pattern="[A-Za-z_][A-Za-z0-9_]*" required />
+            <button type="submit" class="btn btn-primary">Run daily scan</button>
+          </form>
+        </div>
+        <div class="control-card">
+          <h3>Load INDmoney Token</h3>
+          <p>The token is placed only in this server process environment. It is not saved to SQLite, a file, or the page.</p>
+          <form method="post" action="/settings/indmoney-token">
+            <input type="password" name="indmoney_token" autocomplete="off" placeholder="INDSTOCKS_TOKEN" required />
+            <label><input type="checkbox" name="load_token" value="true" required /> Confirm load into running environment</label><br />
+            <button type="submit" class="btn btn-primary">Load token</button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <section class="stats">
+      <div class="stat-card">
+        <div class="stat-label">New Signals</div>
+        <div class="stat-val">{{ counts.new_signals }}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Open Positions</div>
+        <div class="stat-val">{{ counts.open_positions }}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Active Universe (Nifty 200)</div>
+        <div class="stat-val">{{ counts.active_universe }}</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Scripts in {{ default_scan_table }} ({{ scripts|length }})</h2>
+        <span class="legend">ACTV symbols are included in the next daily scan; INACTV rows are retained for history.</span>
+      </div>
+      {% if scripts %}
+      <div class="script-table">
+        <table>
+          <thead><tr><th>Symbol</th><th>Company</th><th>BSE Code</th><th>Status</th><th>Last Seen</th><th>Latest Signal</th><th>Chart</th></tr></thead>
+          <tbody>
+            {% for script in scripts %}
+            <tr>
+              <td><strong>{{ script.bse_symbol }}</strong></td>
+              <td>{{ script.company }}</td>
+              <td>{{ script.bse_code }}</td>
+              <td class="{% if script.status == 'ACTV' %}status-active{% else %}status-inactive{% endif %}">{{ script.status }}</td>
+              <td>{{ script.last_seen }}</td>
+              <td>{{ script.latest_signal_type or "-" }}{% if script.latest_signal_date %} ({{ script.latest_signal_date }}){% endif %}</td>
+              <td><button type="button" class="btn" onclick="loadChart('{{ script.bse_symbol }}')">Show chart</button></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p style="color: var(--muted); margin: 0;">No symbol rows found. Run the Screener sync first.</p>
+      {% endif %}
+    </section>
+
+    <div class="chart-modal" id="chart-modal" aria-hidden="true">
+      <div class="chart-modal-content">
+        <div class="chart-modal-header">
+          <h2 id="chart-title">Chart Inspection</h2>
+          <button type="button" class="chart-modal-close" onclick="closeChart()">Close</button>
+        </div>
+        <div class="chart-modal-legend">
+          <span><i class="dot" style="background:#26a69a;"></i>Bullish #26A69A</span>
+          <span><i class="dot" style="background:#ef5350;"></i>Bearish #EF5350</span>
+          <span><i class="dot" style="background:#38bdf8;"></i>9 EMA #38BDF8</span>
+          <span><i class="dot" style="background:#f59e0b;"></i>21 EMA #F59E0B</span>
+          <span><i class="dot" style="background:#ef4444;"></i>50 EMA #EF4444</span>
+          <span><i class="dot" style="background:#64748b;"></i>Volume (INDmoney)</span>
+        </div>
+        <div id="chart-container"></div>
+      </div>
+    </div>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Signals Log ({{ selected_status }})</h2>
+        <div class="tabs">
+          <a class="btn {% if selected_status == 'NEW' %}active{% endif %}" href="/?status=NEW">NEW</a>
+          <a class="btn {% if selected_status == 'REVIEWED' %}active{% endif %}" href="/?status=REVIEWED">REVIEWED</a>
+          <a class="btn {% if selected_status == 'IGNORED' %}active{% endif %}" href="/?status=IGNORED">IGNORED</a>
+          <a class="btn {% if selected_status == 'ALL' %}active{% endif %}" href="/?status=ALL">ALL</a>
+        </div>
+      </div>
+      {% if signals %}
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Symbol</th>
+              <th>Company</th>
+              <th>Type</th>
+              <th>Close</th>
+              <th>9 / 21 / 50 EMA</th>
+              <th>Stop-Loss</th>
+              <th>Reason</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for s in signals %}
+            <tr>
+              <td>{{ s.date }}</td>
+              <td><strong>{{ s.symbol }}</strong></td>
+              <td>{{ s.company_name or "-" }}</td>
+              <td>
+                <span class="tag {% if s.signal_type == 'ENTRY' %}tag-entry{% else %}tag-exit{% endif %}">
+                  {{ s.signal_type }}
+                </span>
+              </td>
+              <td>{{ "%.2f"|format(s.close_price) }}</td>
+              <td>
+                {{ "%.2f"|format(s.ema20) if s.ema20 else "-" }} /
+                {{ "%.2f"|format(s.ema50) if s.ema50 else "-" }} /
+                {{ "%.2f"|format(s.ema200) if s.ema200 else "-" }}
+              </td>
+              <td>{{ "%.2f"|format(s.stop_loss) if s.stop_loss else "-" }}</td>
+              <td>{{ s.reason or "-" }}</td>
+              <td>
+                <div class="inline-form">
+                  <button type="button" class="btn btn-primary" onclick="loadChart('{{ s.symbol }}', {{ s.stop_loss or 'null' }})">Chart</button>
+                  {% if s.signal_type == 'ENTRY' and s.status == 'NEW' %}
+                  <form method="post" action="/positions/open" class="inline-form">
+                    <input type="hidden" name="signal_id" value="{{ s.signal_id }}" />
+                    <input type="hidden" name="symbol" value="{{ s.symbol }}" />
+                    <input type="date" name="entry_date" value="{{ today }}" required />
+                    <input type="number" step="0.05" name="entry_price" value="{{ s.close_price }}" required title="Entry Price" />
+                    <input type="number" step="0.05" name="stop_loss" value="{{ s.stop_loss }}" required title="Stop Loss" />
+                    <button type="submit" class="btn btn-primary">Log Entry</button>
+                  </form>
+                  {% endif %}
+                  {% if s.status == 'NEW' %}
+                  <form method="post" action="/signals/{{ s.signal_id }}/status" style="display:inline;">
+                    <input type="hidden" name="status" value="IGNORED" />
+                    <button type="submit" class="btn">Ignore</button>
+                  </form>
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p style="color: var(--muted); margin: 0;">No signals found for filter <strong>{{ selected_status }}</strong>.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Tracked Open Positions</h2>
+      </div>
+      {% if open_positions %}
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Symbol</th>
+              <th>Company</th>
+              <th>Entry Date</th>
+              <th>Entry Price</th>
+              <th>Last Close</th>
+              <th>Unrealized %</th>
+              <th>Stop-Loss</th>
+              <th>Close Trade</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for p in open_positions %}
+            <tr>
+              <td><strong>{{ p.symbol }}</strong></td>
+              <td>{{ p.company_name or "-" }}</td>
+              <td>{{ p.entry_date }}</td>
+              <td>{{ "%.2f"|format(p.entry_price) }}</td>
+              <td>{{ "%.2f"|format(p.last_close) if p.last_close else "-" }}</td>
+              <td>
+                {% if p.pnl_pct is not none %}
+                <span class="{% if p.pnl_pct >= 0 %}pos-green{% else %}pos-red{% endif %}">
+                  {{ "%+.2f"|format(p.pnl_pct) }}%
+                </span>
+                {% else %}-{% endif %}
+              </td>
+              <td>{{ "%.2f"|format(p.stop_loss) }}</td>
+              <td>
+                <div class="inline-form">
+                  <button type="button" class="btn" onclick="loadChart('{{ p.symbol }}', {{ p.stop_loss }})">Chart</button>
+                  <form method="post" action="/positions/{{ p.trade_id }}/close" class="inline-form">
+                    <input type="date" name="exit_date" value="{{ today }}" required />
+                    <input type="number" step="0.05" name="exit_price" value="{{ p.last_close or p.entry_price }}" required />
+                    <button type="submit" class="btn btn-danger">Close</button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p style="color: var(--muted); margin: 0;">No open positions currently tracked in SQLite.</p>
+      {% endif %}
+    </section>
+  </main>
+
+  <script>
+    const themeChoices = document.querySelectorAll("[data-theme-choice]");
+    const savedTheme = localStorage.getItem("dashboard-theme") || "dark";
+    let chart;
+
+    function chartColors(theme) {
+      return theme === "teal-light"
+        ? { background: "#ffffff", text: "#134e4a", grid: "#ccfbf1", border: "#99f6e4" }
+        : { background: "#1e293b", text: "#cbd5e1", grid: "#334155", border: "#475569" };
+    }
+
+    function setTheme(theme) {
+      document.documentElement.dataset.theme = theme;
+      localStorage.setItem("dashboard-theme", theme);
+      themeChoices.forEach(button => button.classList.toggle("active", button.dataset.themeChoice === theme));
+      if (chart) {
+        const colors = chartColors(theme);
+        chart.applyOptions({
+          layout: { background: { color: colors.background }, textColor: colors.text },
+          grid: { vertLines: { color: colors.grid }, horzLines: { color: colors.grid } },
+          timeScale: { borderColor: colors.border },
+          rightPriceScale: { borderColor: colors.border },
+        });
+      }
+    }
+
+    themeChoices.forEach(button => button.addEventListener("click", () => setTheme(button.dataset.themeChoice)));
+    setTheme(savedTheme);
+
+    const container = document.getElementById("chart-container");
+    const chartModal = document.getElementById("chart-modal");
+    let candleSeries;
+    let volumeSeries;
+    let ema9Series;
+    let ema21Series;
+    let ema50Series;
+
+    function ensureChart() {
+      if (chart) return;
+      const colors = chartColors(savedTheme);
+      chart = LightweightCharts.createChart(container, {
+        layout: { background: { color: colors.background }, textColor: colors.text },
+        grid: { vertLines: { color: colors.grid }, horzLines: { color: colors.grid } },
+        timeScale: { borderColor: colors.border },
+        rightPriceScale: { borderColor: colors.border },
+      });
+      candleSeries = chart.addCandlestickSeries({
+        upColor: "#26a69a", downColor: "#ef5350", borderVisible: false,
+        wickUpColor: "#26a69a", wickDownColor: "#ef5350",
+      });
+      ema9Series = chart.addLineSeries({ color: "#38bdf8", lineWidth: 2 });
+      ema21Series = chart.addLineSeries({ color: "#f59e0b", lineWidth: 2 });
+      ema50Series = chart.addLineSeries({ color: "#ef4444", lineWidth: 2 });
+      volumeSeries = chart.addHistogramSeries({
+        priceFormat: { type: "volume" },
+        priceScaleId: "volume",
+      });
+      chart.priceScale("volume").applyOptions({ scaleMargins: { top: 0.78, bottom: 0 } });
+    }
+
+    function closeChart() {
+      chartModal.style.display = "none";
+      chartModal.setAttribute("aria-hidden", "true");
+    }
+
+    let slPriceLine = null;
+
+    async function loadChart(symbol, stopLoss = null) {
+      if (!symbol) return;
+      chartModal.style.display = "flex";
+      chartModal.setAttribute("aria-hidden", "false");
+      document.getElementById("chart-title").textContent = `Chart Inspection: ${symbol}` + (stopLoss ? ` | SL: ${stopLoss}` : "");
+      const res = await fetch(`/api/chart/${encodeURIComponent(symbol)}?limit=365`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const candles = data.candles;
+      ensureChart();
+      chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
+
+      candleSeries.setData(candles.map(c => ({ time: c.date, open: c.open, high: c.high, low: c.low, close: c.close })));
+      volumeSeries.setData(candles.map(c => ({
+        time: c.date,
+        value: c.volume,
+        color: c.close >= c.open ? "#26a69a99" : "#ef535099",
+      })));
+      candleSeries.setMarkers((data.signals || []).map(s => ({
+        time: s.date,
+        position: s.signal_type.startsWith("ENTRY") ? "belowBar" : "aboveBar",
+        color: s.signal_type.startsWith("ENTRY") ? "#22c55e" : "#ef4444",
+        shape: s.signal_type.startsWith("ENTRY") ? "arrowUp" : "arrowDown",
+        text: s.signal_type,
+      })));
+      ema9Series.setData(candles.filter(c => c.ema9 !== null).map(c => ({ time: c.date, value: c.ema9 })));
+      ema21Series.setData(candles.filter(c => c.ema21 !== null).map(c => ({ time: c.date, value: c.ema21 })));
+      ema50Series.setData(candles.filter(c => c.ema50 !== null).map(c => ({ time: c.date, value: c.ema50 })));
+
+      if (slPriceLine) {
+        candleSeries.removePriceLine(slPriceLine);
+        slPriceLine = null;
+      }
+      if (stopLoss) {
+        slPriceLine = candleSeries.createPriceLine({
+          price: Number(stopLoss),
+          color: "#f87171",
+          lineWidth: 2,
+          lineStyle: LightweightCharts.LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: "Stop-Loss",
+        });
+      }
+      chart.timeScale().fitContent();
+    }
+
+    window.addEventListener("resize", () => {
+      if (chart) chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
+    });
+
+    const initialSymbol = "{{ default_symbol }}";
+    const initialSl = {{ default_sl if default_sl is not none else "null" }};
+    if (initialSymbol) loadChart(initialSymbol, initialSl);
+
+    {% if action_id %}
+    const actionStatus = document.getElementById("action-status");
+    const actionOutput = document.getElementById("action-output");
+    async function pollAction() {
+      const response = await fetch("/api/actions/{{ action_id }}");
+      if (!response.ok) return;
+      const action = await response.json();
+      actionStatus.textContent = `${action.name}: ${action.status} — ${action.message}`;
+      if (action.output) {
+        actionOutput.textContent = action.output;
+        actionOutput.scrollTop = actionOutput.scrollHeight;
+      }
+      if (action.status === "running") {
+        window.setTimeout(pollAction, 1500);
+      }
+    }
+    pollAction();
+    {% endif %}
+  </script>
+</body>
+</html>

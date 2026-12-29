@@ -1,0 +1,27 @@
+# Local Python environments
+.venv/
+.venv_*/
+__pycache__/
+*.py[cod]
+
+# Local IDE and agent state
+.vscode/
+.agents/
+.codex/
+.aws/
+.git-meta/
+
+# Runtime data, logs, and credentials
+data/*.db
+*.db
+logs/
+*.log
+.env
+.env.*
+
+# Browser profile and generated scraper/cache files
+src/screener_chrome_profile/
+src/*_asset_screener.csv
+
+# Local backups and generated artifacts
+bkp/
