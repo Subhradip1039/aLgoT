@@ -76,13 +76,18 @@ def _query_all(sql: str, params: tuple = ()) -> list[dict]:
 def _load_symbol_table() -> list[dict]:
     """Return every persisted row from the configured default symbol table."""
     try:
-        return _query_all(
+        rows = _query_all(
             f"""
             SELECT bse_symbol, company, bse_code, status, last_seen, screener_url
                    ,(SELECT signal_type FROM signals_log s WHERE s.symbol = t.bse_symbol
                      ORDER BY s.date DESC, s.signal_id DESC LIMIT 1) AS latest_signal_type
                    ,(SELECT date FROM signals_log s WHERE s.symbol = t.bse_symbol
                      ORDER BY s.date DESC, s.signal_id DESC LIMIT 1) AS latest_signal_date
+                   ,(SELECT entry_date FROM positions p WHERE p.symbol = t.bse_symbol
+                     ORDER BY p.entry_date DESC, p.trade_id DESC LIMIT 1) AS latest_buy_date
+                   ,(SELECT exit_date FROM positions p WHERE p.symbol = t.bse_symbol
+                     AND p.exit_date IS NOT NULL
+                     ORDER BY p.exit_date DESC, p.trade_id DESC LIMIT 1) AS latest_sell_date
             FROM {DEFAULT_SCAN_TABLE}
             AS t
             WHERE script_name = ?
@@ -90,6 +95,24 @@ def _load_symbol_table() -> list[dict]:
             """,
             ("update_test_symbols",),
         )
+        for row in rows:
+            events = []
+            if row.get("latest_signal_date") and row.get("latest_signal_type"):
+                events.append(
+                    (row["latest_signal_date"], f"SIGNAL {row['latest_signal_type']}")
+                )
+            if row.get("latest_buy_date"):
+                events.append((row["latest_buy_date"], "BUY"))
+            if row.get("latest_sell_date"):
+                events.append((row["latest_sell_date"], "SELL"))
+            if events:
+                activity_date, activity = max(events, key=lambda event: event[0])
+                row["last_activity"] = activity
+                row["last_activity_date"] = activity_date
+            else:
+                row["last_activity"] = "-"
+                row["last_activity_date"] = ""
+        return rows
     except Exception:
         # The table may not exist before the first Screener sync.
         return []

@@ -92,6 +92,8 @@
     }
     .panel-header h2 { margin: 0; font-size: 1.05rem; }
     .legend { font-size: 0.82rem; color: var(--muted); display: flex; gap: 14px; flex-wrap: wrap; }
+    .script-filters { display: grid; grid-template-columns: repeat(3, minmax(160px, 1fr)); gap: 8px; margin-bottom: 12px; }
+    .script-filters input { width: 100%; box-sizing: border-box; }
     .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
     #chart-container { width: 100%; height: 380px; }
     table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
@@ -311,17 +313,21 @@
         <span class="legend">ACTV symbols are included in the next daily scan; INACTV rows are retained for history.</span>
       </div>
       {% if scripts %}
+      <div class="script-filters" aria-label="Filter scripts">
+        <input id="filter-company" type="search" placeholder="Filter company name" oninput="filterScripts()" />
+        <input id="filter-bse-code" type="search" placeholder="Filter BSE code" oninput="filterScripts()" />
+        <input id="filter-signal" type="search" placeholder="Filter latest signal" oninput="filterScripts()" />
+      </div>
       <div class="script-table">
-        <table>
-          <thead><tr><th>Symbol</th><th>Company</th><th>BSE Code</th><th>Status</th><th>Last Seen</th><th>Latest Signal</th><th>Chart</th></tr></thead>
+        <table id="scripts-table">
+          <thead><tr><th>#</th><th>Company</th><th>BSE Code</th><th>Last Activity</th><th>Latest Signal</th><th>Chart</th></tr></thead>
           <tbody>
             {% for script in scripts %}
-            <tr>
-              <td><strong>{{ script.bse_symbol }}</strong></td>
+            <tr data-company="{{ script.company|lower }}" data-bse-code="{{ script.bse_code|lower }}" data-signal="{{ (script.latest_signal_type or '')|lower }}">
+              <td class="script-number">{{ loop.index }}</td>
               <td>{{ script.company }}</td>
               <td>{{ script.bse_code }}</td>
-              <td class="{% if script.status == 'ACTV' %}status-active{% else %}status-inactive{% endif %}">{{ script.status }}</td>
-              <td>{{ script.last_seen }}</td>
+              <td>{{ script.last_activity }}{% if script.last_activity_date %} ({{ script.last_activity_date }}){% endif %}</td>
               <td>{{ script.latest_signal_type or "-" }}{% if script.latest_signal_date %} ({{ script.latest_signal_date }}){% endif %}</td>
               <td><button type="button" class="btn" onclick="loadChart('{{ script.bse_symbol }}')">Show chart</button></td>
             </tr>
@@ -547,6 +553,20 @@
     function closeChart() {
       chartModal.style.display = "none";
       chartModal.setAttribute("aria-hidden", "true");
+    }
+
+    function filterScripts() {
+      const company = document.getElementById("filter-company").value.trim().toLowerCase();
+      const bseCode = document.getElementById("filter-bse-code").value.trim().toLowerCase();
+      const signal = document.getElementById("filter-signal").value.trim().toLowerCase();
+      let serial = 1;
+      document.querySelectorAll("#scripts-table tbody tr").forEach(row => {
+        const matches = row.dataset.company.includes(company)
+          && row.dataset.bseCode.includes(bseCode)
+          && row.dataset.signal.includes(signal);
+        row.style.display = matches ? "" : "none";
+        if (matches) row.querySelector(".script-number").textContent = serial++;
+      });
     }
 
     let slPriceLine = null;
