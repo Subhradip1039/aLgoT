@@ -601,10 +601,6 @@
       if (chart) chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
     });
 
-    const initialSymbol = "{{ default_symbol }}";
-    const initialSl = {{ default_sl if default_sl is not none else "null" }};
-    if (initialSymbol) loadChart(initialSymbol, initialSl);
-
     {% if action_id %}
     const actionStatus = document.getElementById("action-status");
     const actionOutput = document.getElementById("action-output");
