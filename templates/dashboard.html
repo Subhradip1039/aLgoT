@@ -127,7 +127,7 @@
     .tabs a { margin-left: 6px; }
     .tabs a.active { background: #0284c7; border-color: #0369a1; }
     .inline-form { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-    input[type="text"], input[type="number"], input[type="date"] {
+    input[type="text"], input[type="number"], input[type="date"], input[type="search"] {
       background: var(--input-bg);
       border: 1px solid var(--border);
       color: var(--text);
@@ -226,6 +226,30 @@
     }
     .chart-modal-legend { color: var(--muted); font-size: 0.78rem; margin-bottom: 8px; }
     #chart-container { width: 100%; height: calc(100% - 54px); }
+    @media (max-width: 700px) {
+      header { padding: 12px 14px; align-items: flex-start; }
+      header h1 { font-size: 1.05rem; }
+      .theme-switcher { width: 100%; flex-wrap: wrap; }
+      main { padding: 12px 10px 32px; }
+      .panel { padding: 12px; margin-bottom: 14px; }
+      .panel-header { align-items: flex-start; }
+      .panel-header h2 { font-size: 0.98rem; }
+      .control-grid, .script-filters { grid-template-columns: 1fr; }
+      .control-card .btn { width: 100%; }
+      .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .stat-card { padding: 10px; }
+      .stat-label { font-size: 0.68rem; }
+      .stat-val { font-size: 1.2rem; }
+      .script-table { max-height: none; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+      .script-table table { min-width: 620px; }
+      .script-table th, .script-table td { padding: 8px 6px; }
+      .action-output-window { top: 10px; right: 10px; left: 10px; width: auto; padding: 10px; }
+      .chart-modal { padding: 8px; align-items: flex-start; }
+      .chart-modal-content { height: calc(100vh - 16px); padding: 10px; border-radius: 8px; }
+      .chart-modal-header h2 { font-size: 0.92rem; }
+      .chart-modal-legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+      #chart-container { height: calc(100% - 78px); }
+    }
   </style>
 </head>
 <body>
