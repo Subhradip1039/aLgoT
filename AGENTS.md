@@ -29,6 +29,7 @@
 - Keep signal dictionaries compatible with `DatabaseManager.log_signal()` and the output columns in `run_daily.py`. Add migrations and update all consumers when changing the schema or signal contract.
 - Preserve fail-closed behavior: insufficient history, API failures, invalid symbols, or missing credentials must suppress new entries rather than create guesses.
 - Preserve the minimum-history, retention, and corporate-action safeguards. The current pipeline fetches up to 400 rows, retains the newest 365 candles per symbol, requires at least 80 rows for entries and 60 for exits, and warns on an absolute single-day close move above 20%.
+- When a close move above 50% is detected, `run_daily.py` checks BSE security-wise corporate actions. Confirmed split/bonus/sub-division actions adjust pre-ex-date OHLC prices and volumes in the retained history exactly once; failed or ambiguous lookups remain unadjusted and suppress signals for that symbol during the run.
 - Do not commit access tokens, browser profiles, cookies, generated databases, or other credentials. Read `INDSTOCKS_TOKEN` from the environment; never hard-code it or print it.
 - Do not edit `src/screener_chrome_profile/` or use the stored browser session for unrelated tasks. Interactive Screener login belongs only in `src/export_screener.py`.
 

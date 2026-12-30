@@ -251,7 +251,17 @@ class PaperPortfolioManager:
     def summary(self) -> dict:
         with self.db.get_connection() as conn:
             wallet = dict(conn.execute("SELECT * FROM paper_wallet WHERE wallet_id = 1").fetchone())
-            open_trades = [dict(row) for row in conn.execute("SELECT * FROM paper_trades WHERE status = 'OPEN'").fetchall()]
+            open_trades = [
+                dict(row)
+                for row in conn.execute(
+                    """
+                    SELECT p.*, COALESCE(p.company_name, u.company_name) AS display_company_name
+                    FROM paper_trades p
+                    LEFT JOIN universe u ON u.symbol = p.symbol
+                    WHERE p.status = 'OPEN'
+                    """
+                ).fetchall()
+            ]
             closed = conn.execute("SELECT * FROM paper_trades WHERE status = 'CLOSED'").fetchall()
             ledger = [dict(row) for row in conn.execute("SELECT * FROM paper_ledger ORDER BY ledger_id").fetchall()]
 
@@ -267,7 +277,7 @@ class PaperPortfolioManager:
             invested += float(trade["net_buy_cost"])
             holdings += market_value
             estimated_sell_charges += sell_cost["total_charges"]
-            open_positions.append({**trade, "last_close": last_close, "market_value": market_value,
+            open_positions.append({**trade, "company_name": trade.get("display_company_name") or trade.get("company_name"), "last_close": last_close, "market_value": market_value,
                                    "unrealized_pnl": round(sell_cost["net_amount"] - trade["net_buy_cost"], 2),
                                    "unrealized_pct": round((sell_cost["net_amount"] - trade["net_buy_cost"]) / trade["net_buy_cost"] * 100, 2)})
         realized = round(sum(float(row["realized_pnl"] or 0) for row in closed), 2)

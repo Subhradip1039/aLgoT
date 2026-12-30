@@ -1,0 +1,15 @@
+# Dashboard and web server
+fastapi
+uvicorn
+jinja2
+python-multipart
+
+# Data processing and numerical calculations
+pandas
+numpy
+
+# HTTP utilities used by supporting scripts
+requests
+
+# Screener.in browser automation
+playwright

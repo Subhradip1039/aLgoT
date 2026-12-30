@@ -52,6 +52,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from db_manager import DatabaseManager
+from bse_client import BSECorporateActionError, BSECorporateActionsClient
 from indmoney_client import INDmoneyClient
 from paper_engine import PaperPortfolioManager
 from signal_engine import evaluate_entry_signal, evaluate_exit_signal
@@ -62,6 +63,96 @@ TEST_SYMBOLS_TABLE = "test_symbols_niftyFLAT"
 TEST_SYMBOLS_SCRIPT = "update_test_symbols"
 OHLCV_RETENTION_ROWS = 365
 MIN_ENTRY_ROWS = 80
+CORPORATE_ACTION_MOVE_THRESHOLD = 0.50
+
+
+def _normalise_ohlcv_frame(frame: pd.DataFrame) -> pd.DataFrame:
+    """Return persisted lowercase OHLCV columns indexed by ISO date."""
+    if frame.empty:
+        return frame
+    output = frame.reset_index() if frame.index.name == "date" else frame.copy()
+    output = output.rename(
+        columns={
+            "Open": "open", "High": "high", "Low": "low",
+            "Close": "close", "Volume": "volume",
+        }
+    )
+    output["date"] = output["date"].astype(str).str[:10]
+    output = output[["date", "open", "high", "low", "close", "volume"]]
+    for column in ["open", "high", "low", "close", "volume"]:
+        output[column] = pd.to_numeric(output[column], errors="coerce")
+    return output.dropna().drop_duplicates(subset=["date"]).sort_values("date")
+
+
+def _apply_price_factor(frame: pd.DataFrame, ex_date: str, price_factor: float) -> pd.DataFrame:
+    """Adjust candles before an ex-date for a split/bonus factor."""
+    if price_factor <= 0:
+        return frame
+    output = frame.copy()
+    before_ex_date = output["date"] < ex_date
+    for column in ["open", "high", "low", "close"]:
+        output.loc[before_ex_date, column] = output.loc[before_ex_date, column] / price_factor
+    output.loc[before_ex_date, "volume"] = output.loc[before_ex_date, "volume"] * price_factor
+    return output
+
+
+def _corporate_action_adjusted_history(
+    db: DatabaseManager,
+    bse_client: BSECorporateActionsClient,
+    symbol: str,
+    raw_history: pd.DataFrame,
+) -> tuple[pd.DataFrame, bool]:
+    """Detect large moves, verify BSE actions, and adjust the 365-row history."""
+    history = _normalise_ohlcv_frame(raw_history)
+    if history.empty:
+        return history, False
+
+    existing_actions = db.get_ohlcv_corporate_actions(symbol)
+    jump = history["close"].pct_change().abs()
+    if (jump > 0.20).any():
+        print(f"[WARN] {symbol}: detected a single-day move above 20%; review corporate actions")
+    large_moves = history["close"].pct_change().abs() > CORPORATE_ACTION_MOVE_THRESHOLD
+    if not large_moves.any():
+        return history, False
+
+    bse_code = symbol.removeprefix("BSE_")
+    anomaly_dates = {
+        datetime.strptime(value, "%Y-%m-%d").date()
+        for value in history.loc[large_moves, "date"]
+    }
+    print(f"[WARN] {symbol}: detected a price move above 50%; checking BSE corporate actions")
+    try:
+        actions = bse_client.get_adjustment_actions(
+            bse_code, history["date"].min(), history["date"].max()
+        )
+    except BSECorporateActionError as exc:
+        print(f"[WARN] {symbol}: BSE corporate-action lookup failed: {exc}")
+        return history, True
+
+    matched_action = False
+    for action in actions:
+        action_day = datetime.strptime(action.ex_date, "%Y-%m-%d").date()
+        if not any(abs((action_day - anomaly_day).days) <= 5 for anomaly_day in anomaly_dates):
+            continue
+        matched_action = True
+        already_applied = any(
+            row["ex_date"] == action.ex_date and row["purpose"] == action.purpose
+            for row in existing_actions
+        )
+        if not already_applied:
+            history = _apply_price_factor(history, action.ex_date, action.price_factor)
+            db.record_ohlcv_corporate_action(
+                symbol, action.ex_date, action.purpose, action.price_factor
+            )
+            print(
+                f"[CORP-ACTION] {symbol}: {action.purpose} on {action.ex_date}; "
+                f"adjusted pre-ex-date OHLC by 1/{action.price_factor:.4g} "
+                "and volume by the matching share factor"
+            )
+    unresolved = not matched_action or (history["close"].pct_change().abs() > CORPORATE_ACTION_MOVE_THRESHOLD).any()
+    if unresolved:
+        print(f"[WARN] {symbol}: no confirmed matching BSE adjustment; suppressing signals for this run")
+    return history, unresolved
 
 
 def sync_history(
@@ -80,6 +171,8 @@ def sync_history(
             delta_groups.setdefault(last_date, []).append(symbol)
 
     fetched_frames: dict[str, pd.DataFrame] = {}
+    unresolved_corporate_actions: set[str] = set()
+    bse_actions = BSECorporateActionsClient()
 
     # 1. Full 400-candle backfill for new or incomplete symbols
     for start in range(0, len(backfill_symbols), client.MAX_HISTORICAL_CODES):
@@ -117,20 +210,44 @@ def sync_history(
         if frame.empty:
             print(f"[WARN] No new historical candles returned for {symbol}")
             continue
-        jump = frame["Close"].pct_change().abs()
-        if (jump > 0.20).any():
-            print(f"[WARN] {symbol}: detected a single-day move above 20%; review corporate actions")
-        db.upsert_ohlcv(symbol, frame)
+        existing = _normalise_ohlcv_frame(db.load_ohlcv_df(symbol, limit=OHLCV_RETENTION_ROWS))
+        incoming = _normalise_ohlcv_frame(frame)
+        # Existing candles in SQLite are already adjusted. Apply the recorded
+        # factors only to newly fetched candles before merging them.
+        for action in db.get_ohlcv_corporate_actions(symbol):
+            incoming = _apply_price_factor(
+                incoming, action["ex_date"], float(action["price_factor"])
+            )
+        combined = pd.concat([existing, incoming], ignore_index=True)
+        combined = combined.drop_duplicates(subset=["date"], keep="last").sort_values("date")
+        combined, unresolved = _corporate_action_adjusted_history(
+            db, bse_actions, symbol, combined
+        )
+        if unresolved:
+            unresolved_corporate_actions.add(symbol)
+        combined = combined.tail(OHLCV_RETENTION_ROWS)
+        db.upsert_ohlcv(
+            symbol,
+            combined.set_index("date").rename(
+                columns={
+                    "open": "Open", "high": "High", "low": "Low",
+                    "close": "Close", "volume": "Volume",
+                }
+            ),
+        )
         removed = db.prune_ohlcv(symbol, max_rows=OHLCV_RETENTION_ROWS)
         print(
-            f"[DATA] {symbol}: synced {len(frame)} daily candles; "
+            f"[DATA] {symbol}: synced {len(combined)} daily candles; "
             f"removed {removed} candles older than the {OHLCV_RETENTION_ROWS}-row limit"
         )
 
-    return {
-        symbol: db.load_ohlcv_df(symbol, limit=OHLCV_RETENTION_ROWS)
-        for symbol in symbols
-    }
+    history = {}
+    for symbol in symbols:
+        if symbol in unresolved_corporate_actions:
+            history[symbol] = pd.DataFrame()
+            continue
+        history[symbol] = db.load_ohlcv_df(symbol, limit=OHLCV_RETENTION_ROWS)
+    return history
 
 
 def add_symbol(signal: dict | None, symbol: str) -> dict | None:

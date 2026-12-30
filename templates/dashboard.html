@@ -61,6 +61,7 @@
       font-weight: 600;
     }
     main { max-width: 1320px; margin: 0 auto; padding: 20px 24px 48px; }
+    header, main { margin-left: 240px; }
     .stats {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -92,7 +93,7 @@
     }
     .panel-header h2 { margin: 0; font-size: 1.05rem; }
     .legend { font-size: 0.82rem; color: var(--muted); display: flex; gap: 14px; flex-wrap: wrap; }
-    .script-filters { display: grid; grid-template-columns: repeat(3, minmax(160px, 1fr)); gap: 8px; margin-bottom: 12px; }
+    .script-filters { display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 8px; margin-bottom: 12px; }
     .script-filters input { width: 100%; box-sizing: border-box; }
     .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
     #chart-container { width: 100%; height: 380px; }
@@ -136,6 +137,11 @@
       font-size: 0.8rem;
       width: 105px;
     }
+    .script-filters input[type="search"] {
+      width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
+    }
     .pos-green { color: var(--green); font-weight: 600; }
     .pos-red { color: var(--red); font-weight: 600; }
     .notice { padding: 10px 12px; border: 1px solid #0369a1; background: rgba(2, 132, 199, 0.15); border-radius: 8px; margin-bottom: 18px; }
@@ -148,11 +154,36 @@
     .control-card p { color: var(--muted); font-size: 0.82rem; margin: 0 0 10px; }
     .control-card input[type="text"], .control-card input[type="password"] { width: 100%; margin-bottom: 8px; }
     .script-table { max-height: 420px; overflow: auto; }
+    .script-table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: var(--card);
+    }
     .status-active { color: var(--green); font-weight: 600; }
     .status-inactive { color: var(--muted); }
     .theme-switcher { display: inline-flex; gap: 6px; align-items: center; }
     .theme-switcher-label { color: var(--muted); font-size: 0.78rem; }
     .theme-switcher .btn.active { background: var(--accent); color: #ffffff; border-color: var(--accent); }
+    .dashboard-nav {
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      z-index: 800;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      width: 220px;
+      box-sizing: border-box;
+      margin: 0;
+      padding: 82px 10px 16px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 0;
+    }
+    .dashboard-nav a { font-size: 0.82rem; }
+    .dashboard-nav a.active { background: var(--accent); color: #ffffff; border-color: var(--accent); }
     .action-output-window {
       position: fixed;
       z-index: 1000;
@@ -202,13 +233,17 @@
       background: rgba(2, 6, 23, 0.72);
     }
     .chart-modal-content {
-      width: min(1240px, 100%);
-      height: min(760px, calc(100vh - 44px));
+      width: min(96vw, 1680px);
+      height: min(92vh, 980px);
       padding: 18px;
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 12px;
       box-shadow: 0 18px 55px rgba(0, 0, 0, 0.45);
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
     }
     .chart-modal-header {
       display: flex;
@@ -218,6 +253,13 @@
       margin-bottom: 10px;
     }
     .chart-modal-header h2 { margin: 0; font-size: 1.05rem; }
+    .chart-modal-actions { display: flex; align-items: center; gap: 6px; }
+    .chart-zoom-btn {
+      min-width: 32px;
+      padding: 4px 8px;
+      font-size: 0.9rem;
+      font-weight: 700;
+    }
     .chart-modal-close {
       border: 1px solid var(--button-border);
       border-radius: 5px;
@@ -227,12 +269,22 @@
       cursor: pointer;
     }
     .chart-modal-legend { color: var(--muted); font-size: 0.78rem; margin-bottom: 8px; }
-    #chart-container { width: 100%; height: calc(100% - 54px); }
+    #chart-container { width: 100%; flex: 1 1 auto; min-height: 0; }
     @media (max-width: 700px) {
+      header, main { margin-left: 0; }
       header { padding: 12px 14px; align-items: flex-start; }
       header h1 { font-size: 1.05rem; }
       .theme-switcher { width: 100%; flex-wrap: wrap; }
       main { padding: 12px 10px 32px; }
+      .dashboard-nav {
+        position: static;
+        width: auto;
+        flex-direction: row;
+        flex-wrap: wrap;
+        margin-bottom: 14px;
+        padding: 10px;
+        border-radius: 8px;
+      }
       .panel { padding: 12px; margin-bottom: 14px; }
       .panel-header { align-items: flex-start; }
       .panel-header h2 { font-size: 0.98rem; }
@@ -247,10 +299,11 @@
       .script-table th, .script-table td { padding: 8px 6px; }
       .action-output-window { top: 10px; right: 10px; left: 10px; width: auto; padding: 10px; }
       .chart-modal { padding: 8px; align-items: flex-start; }
-      .chart-modal-content { height: calc(100vh - 16px); padding: 10px; border-radius: 8px; }
+      .chart-modal-content { width: 100%; height: calc(100vh - 16px); padding: 10px; border-radius: 8px; }
       .chart-modal-header h2 { font-size: 0.92rem; }
       .chart-modal-legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-      #chart-container { height: calc(100% - 78px); }
+      .chart-modal-actions { gap: 4px; }
+      .chart-zoom-btn { min-width: 30px; padding: 4px 6px; }
     }
   </style>
 </head>
@@ -280,6 +333,16 @@
     </div>
     {% endif %}
 
+    <nav class="dashboard-nav" aria-label="Dashboard pages">
+      <a class="btn {% if selected_page == 'home' %}active{% endif %}" href="/?page=home">Trigger/Home</a>
+      <a class="btn {% if selected_page == 'scripts' %}active{% endif %}" href="/?page=scripts">Scripts</a>
+      <a class="btn {% if selected_page == 'signals' %}active{% endif %}" href="/?page=signals&amp;status={{ selected_status }}">Signals Log</a>
+      <a class="btn {% if selected_page == 'paper-open' %}active{% endif %}" href="/?page=paper-open">Open Paper Positions</a>
+      <a class="btn {% if selected_page == 'paper-closed' %}active{% endif %}" href="/?page=paper-closed">Closed Paper Trades</a>
+      <a class="btn {% if selected_page == 'tracked' %}active{% endif %}" href="/?page=tracked">Tracked Open Positions</a>
+    </nav>
+
+    {% if selected_page == "home" %}
     <section class="panel">
       <div class="panel-header">
         <h2>Triggers and Runtime Settings</h2>
@@ -347,11 +410,17 @@
         <div class="stat-val">{{ counts.open_positions }}</div>
       </div>
       <div class="stat-card">
+        <div class="stat-label">Open Paper Positions</div>
+        <div class="stat-val">{{ counts.paper_open_positions }}</div>
+      </div>
+      <div class="stat-card">
         <div class="stat-label">Active Universe ({{ default_scan_table }})</div>
         <div class="stat-val">{{ counts.active_universe }}</div>
       </div>
     </section>
+    {% endif %}
 
+    {% if selected_page == "scripts" %}
     <section class="panel">
       <div class="panel-header">
         <h2>Scripts in {{ default_scan_table }} ({{ scripts|length }})</h2>
@@ -362,13 +431,14 @@
         <input id="filter-company" type="search" placeholder="Filter company name" oninput="filterScripts()" />
         <input id="filter-bse-code" type="search" placeholder="Filter BSE code" oninput="filterScripts()" />
         <input id="filter-signal" type="search" placeholder="Filter latest signal" oninput="filterScripts()" />
+        <input id="filter-activity" type="search" placeholder="Filter last activity" oninput="filterScripts()" />
       </div>
       <div class="script-table">
         <table id="scripts-table">
           <thead><tr><th>#</th><th>Company</th><th>BSE Code</th><th>Last Activity</th><th>Latest Signal</th><th>Chart</th></tr></thead>
           <tbody>
             {% for script in scripts %}
-            <tr data-company="{{ script.company|lower }}" data-bse-code="{{ script.bse_code|lower }}" data-signal="{{ (script.latest_signal_type or '')|lower }}">
+            <tr data-company="{{ script.company|lower }}" data-bse-code="{{ script.bse_code|lower }}" data-signal="{{ (script.latest_signal_type or '')|lower }}" data-activity="{{ (script.last_activity or '')|lower }}">
               <td class="script-number">{{ loop.index }}</td>
               <td>{{ script.company }}</td>
               <td>{{ script.bse_code }}</td>
@@ -384,12 +454,18 @@
       <p style="color: var(--muted); margin: 0;">No symbol rows found. Run the Screener sync first.</p>
       {% endif %}
     </section>
+    {% endif %}
 
     <div class="chart-modal" id="chart-modal" aria-hidden="true">
       <div class="chart-modal-content">
         <div class="chart-modal-header">
           <h2 id="chart-title">Chart Inspection</h2>
-          <button type="button" class="chart-modal-close" onclick="closeChart()">Close</button>
+          <div class="chart-modal-actions">
+            <button type="button" class="chart-modal-close chart-zoom-btn" onclick="zoomChart(0.7)" title="Zoom in" aria-label="Zoom in">+</button>
+            <button type="button" class="chart-modal-close chart-zoom-btn" onclick="zoomChart(1.4)" title="Zoom out" aria-label="Zoom out">−</button>
+            <button type="button" class="chart-modal-close" onclick="resetChartZoom()">Reset zoom</button>
+            <button type="button" class="chart-modal-close" onclick="closeChart()">Close</button>
+          </div>
         </div>
         <div class="chart-modal-legend">
           <span><i class="dot" style="background:#26a69a;"></i>Bullish #26A69A</span>
@@ -403,6 +479,7 @@
       </div>
     </div>
 
+    {% if selected_page == "signals" %}
     <section class="panel">
       <div class="panel-header">
         <h2>Signals Log ({{ selected_status }})</h2>
@@ -481,15 +558,17 @@
       <p style="color: var(--muted); margin: 0;">No signals found for filter <strong>{{ selected_status }}</strong>.</p>
       {% endif %}
     </section>
+    {% endif %}
 
+    {% if selected_page == "paper-open" %}
     <section class="panel">
       <div class="panel-header"><h2>Open Paper Positions</h2><span class="legend">Paper exits are automatically evaluated after each daily history sync.</span></div>
       {% if paper_summary.open_positions %}
       <div style="overflow-x:auto;"><table>
-        <thead><tr><th>Symbol</th><th>Qty</th><th>Entry</th><th>Last Close</th><th>Market Value</th><th>Unrealized P&amp;L</th><th>Exit</th></tr></thead>
+        <thead><tr><th>Symbol</th><th>Company</th><th>Qty</th><th>Entry</th><th>Last Close</th><th>Market Value</th><th>Unrealized P&amp;L</th><th>Exit</th></tr></thead>
         <tbody>
           {% for p in paper_summary.open_positions %}<tr>
-            <td><strong>{{ p.symbol }}</strong></td><td>{{ p.qty }}</td><td>{{ p.entry_date }} @ {{ "%.2f"|format(p.entry_price) }}</td><td>{{ "%.2f"|format(p.last_close) }}</td><td>₹{{ "%.2f"|format(p.market_value) }}</td>
+            <td><strong>{{ p.symbol }}</strong></td><td>{{ p.company_name or "-" }}</td><td>{{ p.qty }}</td><td>{{ p.entry_date }} @ {{ "%.2f"|format(p.entry_price) }}</td><td>{{ "%.2f"|format(p.last_close) }}</td><td>₹{{ "%.2f"|format(p.market_value) }}</td>
             <td class="{% if p.unrealized_pnl >= 0 %}pos-green{% else %}pos-red{% endif %}">{{ "%+.2f"|format(p.unrealized_pnl) }} ({{ "%+.2f"|format(p.unrealized_pct) }}%)</td>
             <td><form method="post" action="/paper/sell/{{ p.trade_id }}" class="inline-form"><input type="hidden" name="exit_date" value="{{ today }}" /><input type="number" step="0.05" name="exit_price" value="{{ p.last_close }}" required /><input type="hidden" name="exit_reason" value="MANUAL_EXIT" /><button type="submit" class="btn btn-danger">Paper Sell</button></form></td>
           </tr>{% endfor %}
@@ -497,14 +576,18 @@
       </table></div>
       {% else %}<p style="color: var(--muted); margin: 0;">No open paper positions.</p>{% endif %}
     </section>
+    {% endif %}
 
+    {% if selected_page == "paper-closed" %}
     <section class="panel">
       <div class="panel-header"><h2>Closed Paper Trades</h2></div>
       {% if paper_summary.closed_trades %}<div style="overflow-x:auto;"><table><thead><tr><th>Symbol</th><th>Qty</th><th>Entry</th><th>Exit</th><th>Reason</th><th>Realized P&amp;L</th></tr></thead><tbody>
         {% for p in paper_summary.closed_trades %}<tr><td>{{ p.symbol }}</td><td>{{ p.qty }}</td><td>{{ p.entry_date }} @ {{ "%.2f"|format(p.entry_price) }}</td><td>{{ p.exit_date }} @ {{ "%.2f"|format(p.exit_price) }}</td><td>{{ p.exit_reason }}</td><td class="{% if p.realized_pnl >= 0 %}pos-green{% else %}pos-red{% endif %}">{{ "%+.2f"|format(p.realized_pnl) }} ({{ "%+.2f"|format(p.return_pct) }}%)</td></tr>{% endfor %}
       </tbody></table></div>{% else %}<p style="color: var(--muted); margin: 0;">No closed paper trades.</p>{% endif %}
     </section>
+    {% endif %}
 
+    {% if selected_page == "tracked" %}
     <section class="panel">
       <div class="panel-header">
         <h2>Tracked Open Positions</h2>
@@ -559,6 +642,7 @@
       <p style="color: var(--muted); margin: 0;">No open positions currently tracked in SQLite.</p>
       {% endif %}
     </section>
+    {% endif %}
   </main>
 
   <script>
@@ -626,15 +710,33 @@
       chartModal.setAttribute("aria-hidden", "true");
     }
 
+    function zoomChart(factor) {
+      if (!chart) return;
+      const range = chart.timeScale().getVisibleLogicalRange();
+      if (!range) return;
+      const center = (range.from + range.to) / 2;
+      const halfWidth = Math.max((range.to - range.from) * factor / 2, 5);
+      chart.timeScale().setVisibleLogicalRange({
+        from: center - halfWidth,
+        to: center + halfWidth,
+      });
+    }
+
+    function resetChartZoom() {
+      if (chart) chart.timeScale().fitContent();
+    }
+
     function filterScripts() {
       const company = document.getElementById("filter-company").value.trim().toLowerCase();
       const bseCode = document.getElementById("filter-bse-code").value.trim().toLowerCase();
       const signal = document.getElementById("filter-signal").value.trim().toLowerCase();
+      const activity = document.getElementById("filter-activity").value.trim().toLowerCase();
       let serial = 1;
       document.querySelectorAll("#scripts-table tbody tr").forEach(row => {
         const matches = row.dataset.company.includes(company)
           && row.dataset.bseCode.includes(bseCode)
-          && row.dataset.signal.includes(signal);
+          && row.dataset.signal.includes(signal)
+          && row.dataset.activity.includes(activity);
         row.style.display = matches ? "" : "none";
         if (matches) row.querySelector(".script-number").textContent = serial++;
       });

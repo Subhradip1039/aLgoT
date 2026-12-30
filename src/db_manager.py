@@ -141,6 +141,16 @@ class DatabaseManager:
                 CREATE INDEX IF NOT EXISTS idx_paper_trades_status ON paper_trades(status, symbol);
                 CREATE INDEX IF NOT EXISTS idx_paper_ledger_date ON paper_ledger(txn_date);
 
+                CREATE TABLE IF NOT EXISTS ohlcv_corporate_actions (
+                    action_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    symbol TEXT NOT NULL,
+                    ex_date TEXT NOT NULL,
+                    purpose TEXT NOT NULL,
+                    price_factor REAL NOT NULL,
+                    applied_at TEXT NOT NULL,
+                    UNIQUE(symbol, ex_date, purpose)
+                );
+
                 CREATE TABLE IF NOT EXISTS test_symbols (
                     script_name TEXT NOT NULL,
                     bse_symbol TEXT NOT NULL,
@@ -462,6 +472,35 @@ class DatabaseManager:
             )
             conn.commit()
             return cursor.rowcount
+
+    def get_ohlcv_corporate_actions(self, symbol: str) -> list[dict]:
+        with self.get_connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM ohlcv_corporate_actions WHERE symbol = ? ORDER BY ex_date",
+                (symbol,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def record_ohlcv_corporate_action(
+        self, symbol: str, ex_date: str, purpose: str, price_factor: float
+    ) -> bool:
+        with self.get_connection() as conn:
+            cursor = conn.execute(
+                """
+                INSERT OR IGNORE INTO ohlcv_corporate_actions
+                (symbol, ex_date, purpose, price_factor, applied_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    symbol,
+                    ex_date,
+                    purpose,
+                    price_factor,
+                    datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                ),
+            )
+            conn.commit()
+            return cursor.rowcount == 1
 
     def log_signal(self, signal: dict) -> None:
         with self.get_connection() as conn:

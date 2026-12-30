@@ -186,9 +186,11 @@ def _start_action(name: str, action) -> str:
 
 
 @app.get("/", response_class=HTMLResponse)
-def dashboard(request: Request, status: str = "NEW") -> HTMLResponse:
+def dashboard(request: Request, status: str = "NEW", page: str = "home") -> HTMLResponse:
     valid_statuses = {"NEW", "REVIEWED", "IGNORED", "ALL"}
     selected_status = status.upper() if status.upper() in valid_statuses else "NEW"
+    valid_pages = {"home", "scripts", "signals", "paper-open", "paper-closed", "tracked"}
+    selected_page = page if page in valid_pages else "home"
 
     if selected_status == "ALL":
         signals = _query_all(
@@ -236,6 +238,7 @@ def dashboard(request: Request, status: str = "NEW") -> HTMLResponse:
     counts = {
         "new_signals": len(_query_all("SELECT 1 FROM signals_log WHERE status = 'NEW'")),
         "open_positions": len(open_positions),
+        "paper_open_positions": len(paper_summary["open_positions"]),
         "active_universe": len(_query_all("SELECT 1 FROM universe WHERE is_active = 1")),
     }
 
@@ -259,6 +262,7 @@ def dashboard(request: Request, status: str = "NEW") -> HTMLResponse:
             "paper_summary": paper_summary,
             "counts": counts,
             "selected_status": selected_status,
+            "selected_page": selected_page,
             "default_symbol": default_symbol,
             "default_sl": default_sl,
             "today": datetime.now().strftime("%Y-%m-%d"),
