@@ -139,6 +139,8 @@
     .pos-green { color: var(--green); font-weight: 600; }
     .pos-red { color: var(--red); font-weight: 600; }
     .notice { padding: 10px 12px; border: 1px solid #0369a1; background: rgba(2, 132, 199, 0.15); border-radius: 8px; margin-bottom: 18px; }
+    .paper-kpis { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+    .paper-kpis .stat-card { border-color: #16a34a66; }
     .warning { padding: 10px 12px; border: 1px solid #92400e; background: rgba(245, 158, 11, 0.12); border-radius: 8px; margin-bottom: 18px; }
     .control-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
     .control-card { border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
@@ -297,7 +299,7 @@
         </div>
         <div class="control-card">
           <h3>Run Daily Signal Scan</h3>
-          <p>Runs <code>run_daily.py --table-name ...</code> in the background with paper-position tracking disabled. It fetches INDmoney data and writes signals to SQLite.</p>
+          <p>Runs <code>run_daily.py --table-name ...</code> in the background. It fetches INDmoney data, writes signals to SQLite, and evaluates open virtual paper trades for automatic exits.</p>
           <form method="post" action="/actions/run-daily">
             <label for="daily-table-name">SQLite symbol table</label>
             <input id="daily-table-name" type="text" name="table_name" value="{{ default_scan_table }}" pattern="[A-Za-z_][A-Za-z0-9_]*" required />
@@ -313,6 +315,25 @@
             <button type="submit" class="btn btn-primary">Load token</button>
           </form>
         </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Virtual Paper Wallet</h2>
+        <form method="post" action="/paper/reset" class="inline-form" onsubmit="return confirm('Reset all virtual paper trades and restore Rs 500000?');">
+          <input type="hidden" name="confirm" value="RESET" />
+          <button type="submit" class="btn btn-danger">Reset wallet</button>
+        </form>
+      </div>
+      <div class="stats paper-kpis">
+        <div class="stat-card"><div class="stat-label">Total Portfolio Value</div><div class="stat-val">₹{{ "%.2f"|format(paper_summary.total_equity) }}</div></div>
+        <div class="stat-card"><div class="stat-label">Available Cash</div><div class="stat-val">₹{{ "%.2f"|format(paper_summary.available_cash) }}</div></div>
+        <div class="stat-card"><div class="stat-label">Net Return</div><div class="stat-val">{{ "%+.2f"|format(paper_summary.net_return_pct) }}%</div></div>
+        <div class="stat-card"><div class="stat-label">Portfolio XIRR</div><div class="stat-val">{{ ("%.2f"|format(paper_summary.xirr_pct) ~ "%") if paper_summary.xirr_pct is not none else "-" }}</div></div>
+        <div class="stat-card"><div class="stat-label">Realized P&amp;L</div><div class="stat-val">₹{{ "%+.2f"|format(paper_summary.realized_pnl) }}</div></div>
+        <div class="stat-card"><div class="stat-label">Unrealized P&amp;L</div><div class="stat-val">₹{{ "%+.2f"|format(paper_summary.unrealized_pnl) }}</div></div>
+        <div class="stat-card"><div class="stat-label">Fees Paid</div><div class="stat-val">₹{{ "%.2f"|format(paper_summary.total_charges_paid) }}</div></div>
       </div>
     </section>
 
@@ -431,13 +452,16 @@
                 <div class="inline-form">
                   <button type="button" class="btn btn-primary" onclick="loadChart('{{ s.symbol }}', {{ s.stop_loss or 'null' }})">Chart</button>
                   {% if s.signal_type == 'ENTRY' and s.status == 'NEW' %}
-                  <form method="post" action="/positions/open" class="inline-form">
+                  <form method="post" action="/paper/buy" class="inline-form paper-buy-form">
                     <input type="hidden" name="signal_id" value="{{ s.signal_id }}" />
                     <input type="hidden" name="symbol" value="{{ s.symbol }}" />
+                    <input type="hidden" name="company_name" value="{{ s.company_name or '' }}" />
                     <input type="date" name="entry_date" value="{{ today }}" required />
                     <input type="number" step="0.05" name="entry_price" value="{{ s.close_price }}" required title="Entry Price" />
                     <input type="number" step="0.05" name="stop_loss" value="{{ s.stop_loss }}" required title="Stop Loss" />
-                    <button type="submit" class="btn btn-primary">Log Entry</button>
+                    <input type="number" min="1" step="1" name="qty" value="{{ (100000 / s.close_price)|int }}" required title="Quantity; default is roughly 20% of wallet" />
+                    <small class="paper-fee-preview">Buy total loading…</small>
+                    <button type="submit" class="btn btn-primary">Paper Buy</button>
                   </form>
                   {% endif %}
                   {% if s.status == 'NEW' %}
@@ -456,6 +480,29 @@
       {% else %}
       <p style="color: var(--muted); margin: 0;">No signals found for filter <strong>{{ selected_status }}</strong>.</p>
       {% endif %}
+    </section>
+
+    <section class="panel">
+      <div class="panel-header"><h2>Open Paper Positions</h2><span class="legend">Paper exits are automatically evaluated after each daily history sync.</span></div>
+      {% if paper_summary.open_positions %}
+      <div style="overflow-x:auto;"><table>
+        <thead><tr><th>Symbol</th><th>Qty</th><th>Entry</th><th>Last Close</th><th>Market Value</th><th>Unrealized P&amp;L</th><th>Exit</th></tr></thead>
+        <tbody>
+          {% for p in paper_summary.open_positions %}<tr>
+            <td><strong>{{ p.symbol }}</strong></td><td>{{ p.qty }}</td><td>{{ p.entry_date }} @ {{ "%.2f"|format(p.entry_price) }}</td><td>{{ "%.2f"|format(p.last_close) }}</td><td>₹{{ "%.2f"|format(p.market_value) }}</td>
+            <td class="{% if p.unrealized_pnl >= 0 %}pos-green{% else %}pos-red{% endif %}">{{ "%+.2f"|format(p.unrealized_pnl) }} ({{ "%+.2f"|format(p.unrealized_pct) }}%)</td>
+            <td><form method="post" action="/paper/sell/{{ p.trade_id }}" class="inline-form"><input type="hidden" name="exit_date" value="{{ today }}" /><input type="number" step="0.05" name="exit_price" value="{{ p.last_close }}" required /><input type="hidden" name="exit_reason" value="MANUAL_EXIT" /><button type="submit" class="btn btn-danger">Paper Sell</button></form></td>
+          </tr>{% endfor %}
+        </tbody>
+      </table></div>
+      {% else %}<p style="color: var(--muted); margin: 0;">No open paper positions.</p>{% endif %}
+    </section>
+
+    <section class="panel">
+      <div class="panel-header"><h2>Closed Paper Trades</h2></div>
+      {% if paper_summary.closed_trades %}<div style="overflow-x:auto;"><table><thead><tr><th>Symbol</th><th>Qty</th><th>Entry</th><th>Exit</th><th>Reason</th><th>Realized P&amp;L</th></tr></thead><tbody>
+        {% for p in paper_summary.closed_trades %}<tr><td>{{ p.symbol }}</td><td>{{ p.qty }}</td><td>{{ p.entry_date }} @ {{ "%.2f"|format(p.entry_price) }}</td><td>{{ p.exit_date }} @ {{ "%.2f"|format(p.exit_price) }}</td><td>{{ p.exit_reason }}</td><td class="{% if p.realized_pnl >= 0 %}pos-green{% else %}pos-red{% endif %}">{{ "%+.2f"|format(p.realized_pnl) }} ({{ "%+.2f"|format(p.return_pct) }}%)</td></tr>{% endfor %}
+      </tbody></table></div>{% else %}<p style="color: var(--muted); margin: 0;">No closed paper trades.</p>{% endif %}
     </section>
 
     <section class="panel">
@@ -592,6 +639,27 @@
         if (matches) row.querySelector(".script-number").textContent = serial++;
       });
     }
+
+    function updatePaperFeePreview(form) {
+      const price = Number(form.elements.entry_price.value || 0);
+      const qty = Number(form.elements.qty.value || 0);
+      const preview = form.querySelector(".paper-fee-preview");
+      if (!preview || price <= 0 || qty <= 0) return;
+      const turnover = price * qty;
+      const brokerage = Math.min(20, Math.max(2, turnover * 0.001));
+      const stt = Math.round(turnover * 0.001);
+      const exchange = turnover * 0.0000375;
+      const sebi = turnover * 0.000001;
+      const stamp = Math.round(turnover * 0.00015);
+      const gst = (brokerage + exchange + sebi) * 0.18;
+      const charges = brokerage + stt + exchange + sebi + stamp + gst;
+      preview.textContent = `Buy total ₹${(turnover + charges).toFixed(2)} (fees ₹${charges.toFixed(2)})`;
+    }
+
+    document.querySelectorAll(".paper-buy-form").forEach(form => {
+      ["entry_price", "qty"].forEach(name => form.elements[name].addEventListener("input", () => updatePaperFeePreview(form)));
+      updatePaperFeePreview(form);
+    });
 
     let slPriceLine = null;
 

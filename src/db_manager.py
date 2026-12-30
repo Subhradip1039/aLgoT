@@ -26,6 +26,8 @@ import sqlite3
 from datetime import datetime
 import pandas as pd
 
+from paper_engine import INITIAL_CAPITAL
+
 
 class DatabaseManager:
     """Provide schema creation and persistence operations for the signal system."""
@@ -95,6 +97,50 @@ class DatabaseManager:
                     state TEXT DEFAULT 'OPEN'
                 );
 
+                CREATE TABLE IF NOT EXISTS paper_wallet (
+                    wallet_id INTEGER PRIMARY KEY CHECK (wallet_id = 1),
+                    initial_capital REAL NOT NULL DEFAULT 500000.00,
+                    available_cash REAL NOT NULL DEFAULT 500000.00,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS paper_trades (
+                    trade_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    signal_id INTEGER,
+                    symbol TEXT NOT NULL,
+                    company_name TEXT,
+                    qty INTEGER NOT NULL CHECK (qty > 0),
+                    entry_date TEXT NOT NULL,
+                    entry_price REAL NOT NULL,
+                    stop_loss REAL NOT NULL,
+                    buy_turnover REAL NOT NULL,
+                    buy_charges REAL NOT NULL,
+                    net_buy_cost REAL NOT NULL,
+                    exit_date TEXT,
+                    exit_price REAL,
+                    exit_reason TEXT,
+                    sell_turnover REAL,
+                    sell_charges REAL,
+                    net_sell_proceeds REAL,
+                    realized_pnl REAL,
+                    return_pct REAL,
+                    status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'CLOSED'))
+                );
+
+                CREATE TABLE IF NOT EXISTS paper_ledger (
+                    ledger_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    txn_date TEXT NOT NULL,
+                    txn_type TEXT NOT NULL CHECK (txn_type IN ('DEPOSIT', 'BUY_DEBIT', 'SELL_CREDIT', 'RESET')),
+                    trade_id INTEGER,
+                    symbol TEXT,
+                    amount REAL NOT NULL,
+                    balance_after REAL NOT NULL,
+                    notes TEXT
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_paper_trades_status ON paper_trades(status, symbol);
+                CREATE INDEX IF NOT EXISTS idx_paper_ledger_date ON paper_ledger(txn_date);
+
                 CREATE TABLE IF NOT EXISTS test_symbols (
                     script_name TEXT NOT NULL,
                     bse_symbol TEXT NOT NULL,
@@ -108,6 +154,24 @@ class DatabaseManager:
                 CREATE INDEX IF NOT EXISTS idx_signals_date ON signals_log(date);
                 """
             )
+            now = datetime.now().strftime("%Y-%m-%d")
+            cursor.execute(
+                """
+                INSERT OR IGNORE INTO paper_wallet
+                (wallet_id, initial_capital, available_cash, updated_at)
+                VALUES (1, ?, ?, ?)
+                """,
+                (INITIAL_CAPITAL, INITIAL_CAPITAL, now),
+            )
+            if cursor.execute("SELECT 1 FROM paper_ledger LIMIT 1").fetchone() is None:
+                cursor.execute(
+                    """
+                    INSERT INTO paper_ledger
+                    (txn_date, txn_type, amount, balance_after, notes)
+                    VALUES (?, 'DEPOSIT', ?, ?, 'Initial virtual paper-trading capital')
+                    """,
+                    (now, -INITIAL_CAPITAL, INITIAL_CAPITAL),
+                )
             conn.commit()
 
     def ingest_screener_csv(self, csv_path: str = "data/screener_export.csv", sector_type: str = "NON_FIN") -> int:

@@ -26,9 +26,10 @@ Missing history, invalid symbols, API failures, or missing credentials fail
 closed by suppressing new entries. A close move above 20% in one day is
 reported for corporate-action review.
 
-This is a signal generator, not an automated trading system: it does not place
-broker orders. By default, it only records signals. Paper-position updates are
-available to callers that explicitly invoke ``run_pipeline(auto_track_paper=True)``.
+This is a signal generator with a zero-execution virtual paper portfolio: it
+does not place broker orders. Open paper trades are evaluated and auto-closed
+after each successful history sync; the legacy ``positions`` table is only
+updated when callers explicitly invoke ``run_pipeline(auto_track_paper=True)``.
 
 Example::
 
@@ -52,6 +53,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from db_manager import DatabaseManager
 from indmoney_client import INDmoneyClient
+from paper_engine import PaperPortfolioManager
 from signal_engine import evaluate_entry_signal, evaluate_exit_signal
 
 
@@ -175,6 +177,13 @@ def run_pipeline(
     print("[INFO] Universe validated; running Hybrid 9-21-50 swing scan (no index regime gate)")
 
     history = sync_history(db, client, symbols)
+    paper_manager = PaperPortfolioManager(db)
+    paper_exits = paper_manager.process_automated_exits(history)
+    for paper_exit in paper_exits:
+        print(
+            f"[PAPER] Auto-closed {paper_exit['symbol']} at exit signal; "
+            f"realized P&L ₹{paper_exit['pnl']:.2f}"
+        )
     open_positions = db.get_open_positions()
     open_by_symbol = {position["symbol"]: position for position in open_positions}
     generated_signals: list[dict] = []

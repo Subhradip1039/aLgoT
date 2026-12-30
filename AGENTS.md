@@ -11,7 +11,8 @@
 
 - `run_daily.py` is the orchestrator. It accepts `--table-name` (default `test_symbols_niftyFLAT`), loads only `ACTV` symbols from that SQLite table, validates BSE codes, fetches history, evaluates the Hybrid 9-21-50 entries/exits, logs signals, and optionally updates paper positions. The current strategy intentionally omits a separate Nifty 50 regime gate.
 - `src/signal_engine.py` contains the pure technical-indicator and entry/exit rules. Keep it independent of network, SQLite, browser automation, and display code.
-- `src/db_manager.py` owns SQLite schema creation, symbol-table synchronization, OHLCV upserts and 365-row per-symbol retention, signal logging, and position state changes.
+- `src/db_manager.py` owns SQLite schema creation, symbol-table synchronization, OHLCV upserts and 365-row per-symbol retention, signal logging, legacy position state changes, and the virtual paper wallet/trade/ledger tables.
+- `src/paper_engine.py` owns zero-execution paper-trading delivery charges, XIRR, atomic wallet buy/sell/reset operations, automated exit handling, and portfolio KPI aggregation. Paper trades are separate from the legacy manual `positions` table.
 - `src/indmoney_client.py` is a read-only INDmoney/INDstocks HTTP client. Preserve its retry/error behavior and the `INDSTOCKS_TOKEN` environment-variable boundary.
 - `src/export_screener.py` is an interactive, headed Playwright scraper for the Screener.in results table and writes `src/modified_paul_asset_screener.csv`.
 - `src/update_test_symbols.py` is a headless Playwright scraper that reads a configurable Screener index URL and writes a configurable SQLite table (default `test_symbols_niftyFLAT`) with `ACTV`/`INACTV` symbol status. The user may choose any universe size by selecting the corresponding table.
@@ -37,7 +38,7 @@
 - Entry stop-loss is `max(close * 0.95, ema21 * 0.985)`.
 - Exit evaluation must retain stop-loss breach, two consecutive closes below the 9 EMA, and a high-volume close below the 21 EMA.
 - The current 9-21-50 strategy intentionally omits a separate Nifty 50 regime gate; exits remain independent of entry conditions.
-- Treat `auto_track_paper=True` as a deliberate paper-position state transition. The normal `run_daily.py` entry point uses `False`; do not change that default casually.
+- Paper-trading state is isolated in `paper_wallet`, `paper_trades`, and `paper_ledger`. The daily pipeline automatically evaluates and closes open paper trades after OHLCV sync; this does not place broker orders. The existing `auto_track_paper` flag continues to control legacy `positions` updates and remains `False` for the normal entry point.
 
 ## Commands and verification
 

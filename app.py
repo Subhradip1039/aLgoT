@@ -32,6 +32,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from db_manager import DatabaseManager
+from paper_engine import PaperPortfolioManager
 from signal_engine import compute_indicators
 
 DB_PATH = PROJECT_ROOT / "data" / "trading_signals.db"
@@ -64,6 +65,10 @@ class _ActionOutput:
 
 def get_db() -> DatabaseManager:
     return DatabaseManager(str(DB_PATH))
+
+
+def get_paper_manager() -> PaperPortfolioManager:
+    return PaperPortfolioManager(get_db())
 
 
 def _query_all(sql: str, params: tuple = ()) -> list[dict]:
@@ -218,6 +223,7 @@ def dashboard(request: Request, status: str = "NEW") -> HTMLResponse:
         ORDER BY p.entry_date DESC, p.trade_id DESC
         """
     )
+    paper_summary = get_paper_manager().summary()
 
     for pos in open_positions:
         last_close = pos.get("last_close")
@@ -250,6 +256,7 @@ def dashboard(request: Request, status: str = "NEW") -> HTMLResponse:
         context={
             "signals": signals,
             "open_positions": open_positions,
+            "paper_summary": paper_summary,
             "counts": counts,
             "selected_status": selected_status,
             "default_symbol": default_symbol,
@@ -323,6 +330,53 @@ def trigger_daily_run(table_name: str = Form(DEFAULT_SCAN_TABLE)) -> RedirectRes
         lambda: run_pipeline(auto_track_paper=False, table_name=selected_table),
     )
     return RedirectResponse(url=f"/?action_id={job_id}", status_code=303)
+
+
+@app.post("/paper/buy")
+def paper_buy(
+    signal_id: int | None = Form(None),
+    symbol: str = Form(...),
+    company_name: str = Form(""),
+    qty: int = Form(...),
+    entry_date: str = Form(...),
+    entry_price: float = Form(...),
+    stop_loss: float = Form(...),
+) -> RedirectResponse:
+    try:
+        get_paper_manager().buy(
+            signal_id, symbol.strip(), company_name.strip() or None, qty,
+            entry_date.strip(), entry_price, stop_loss,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return RedirectResponse(url="/?message=Paper+buy+executed+in+virtual+wallet", status_code=303)
+
+
+@app.post("/paper/sell/{trade_id}")
+def paper_sell(
+    trade_id: int,
+    exit_date: str = Form(...),
+    exit_price: float = Form(...),
+    exit_reason: str = Form("MANUAL_EXIT"),
+) -> RedirectResponse:
+    try:
+        get_paper_manager().sell(trade_id, exit_date.strip(), exit_price, exit_reason.strip() or "MANUAL_EXIT")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return RedirectResponse(url="/?message=Paper+sell+executed+in+virtual+wallet", status_code=303)
+
+
+@app.post("/paper/reset")
+def paper_reset(confirm: str = Form("")) -> RedirectResponse:
+    if confirm != "RESET":
+        raise HTTPException(status_code=400, detail="Type RESET to confirm wallet reset")
+    get_paper_manager().reset()
+    return RedirectResponse(url="/?message=Paper+wallet+reset+to+Rs+500000", status_code=303)
+
+
+@app.get("/api/paper/summary")
+def paper_summary() -> JSONResponse:
+    return JSONResponse(get_paper_manager().summary())
 
 
 @app.post("/settings/indmoney-token")
