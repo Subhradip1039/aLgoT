@@ -39,7 +39,7 @@ TEMPLATES_DIR = PROJECT_ROOT / "templates"
 DEFAULT_SCAN_TABLE = "test_symbols_niftyFLAT"
 SQLITE_TABLE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
-app = FastAPI(title="Indian Equity Swing Signal Dashboard", version="1.0.0")
+app = FastAPI(title="aLgo.T Swing Trading", version="1.0.0")
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 action_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard-action")
 action_lock = Lock()
