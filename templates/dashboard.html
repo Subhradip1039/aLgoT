@@ -392,6 +392,7 @@
       <div class="stats paper-kpis">
         <div class="stat-card"><div class="stat-label">Total Portfolio Value</div><div class="stat-val">₹{{ "%.2f"|format(paper_summary.total_equity) }}</div></div>
         <div class="stat-card"><div class="stat-label">Available Cash</div><div class="stat-val">₹{{ "%.2f"|format(paper_summary.available_cash) }}</div></div>
+        <div class="stat-card"><div class="stat-label">Investment Amount</div><div class="stat-val">₹{{ "%.2f"|format(paper_summary.invested_value) }}</div></div>
         <div class="stat-card"><div class="stat-label">Net Return</div><div class="stat-val">{{ "%+.2f"|format(paper_summary.net_return_pct) }}%</div></div>
         <div class="stat-card"><div class="stat-label">Portfolio XIRR</div><div class="stat-val">{{ ("%.2f"|format(paper_summary.xirr_pct) ~ "%") if paper_summary.xirr_pct is not none else "-" }}</div></div>
         <div class="stat-card"><div class="stat-label">Realized P&amp;L</div><div class="stat-val">₹{{ "%+.2f"|format(paper_summary.realized_pnl) }}</div></div>
@@ -403,7 +404,12 @@
     <section class="stats">
       <div class="stat-card">
         <div class="stat-label">New Signals</div>
-        <div class="stat-val">{{ counts.new_signals }}</div>
+        <div class="stat-val">
+          {% if counts.new_signals %}
+          <div>BUY SIGNAL: {{ counts.new_buy_signals }}</div>
+          <div>SELL SIGNAL: {{ counts.new_sell_signals }}</div>
+          {% endif %}
+        </div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Open Positions</div>
@@ -562,14 +568,18 @@
 
     {% if selected_page == "paper-open" %}
     <section class="panel">
-      <div class="panel-header"><h2>Open Paper Positions</h2><span class="legend">Paper exits are automatically evaluated after each daily history sync.</span></div>
+      <div class="panel-header">
+        <h2>Open Paper Positions</h2>
+        <span class="{% if paper_summary.unrealized_pnl >= 0 %}pos-green{% else %}pos-red{% endif %}">Total Unrealized Gain/Loss: ₹{{ "%+.2f"|format(paper_summary.unrealized_pnl) }}</span>
+        <span class="legend">Paper exits are automatically evaluated after each daily history sync.</span>
+      </div>
       {% if paper_summary.open_positions %}
       <div style="overflow-x:auto;"><table>
-        <thead><tr><th>Symbol</th><th>Company</th><th>Qty</th><th>Entry</th><th>Last Close</th><th>Market Value</th><th>Unrealized P&amp;L</th><th>Exit</th></tr></thead>
+        <thead><tr><th>#</th><th>Symbol</th><th>Company</th><th>Qty</th><th>Entry</th><th>Last Close</th><th>Market Value</th><th>Unrealized Gain/Loss</th><th>Exit</th></tr></thead>
         <tbody>
           {% for p in paper_summary.open_positions %}<tr>
-            <td><strong>{{ p.symbol }}</strong></td><td>{{ p.company_name or "-" }}</td><td>{{ p.qty }}</td><td>{{ p.entry_date }} @ {{ "%.2f"|format(p.entry_price) }}</td><td>{{ "%.2f"|format(p.last_close) }}</td><td>₹{{ "%.2f"|format(p.market_value) }}</td>
-            <td class="{% if p.unrealized_pnl >= 0 %}pos-green{% else %}pos-red{% endif %}">{{ "%+.2f"|format(p.unrealized_pnl) }} ({{ "%+.2f"|format(p.unrealized_pct) }}%)</td>
+            <td>{{ loop.index }}</td><td><strong>{{ p.symbol }}</strong></td><td>{{ p.company_name or "-" }}</td><td>{{ p.qty }}</td><td>{{ p.entry_date }} @ {{ "%.2f"|format(p.entry_price) }}</td><td>{{ "%.2f"|format(p.last_close) }}</td><td>₹{{ "%.2f"|format(p.market_value) }}</td>
+            <td class="{% if p.unrealized_pnl >= 0 %}pos-green{% else %}pos-red{% endif %}">₹{{ "%+.2f"|format(p.unrealized_pnl) }} ({{ "%+.2f"|format(p.unrealized_pct) }}%)</td>
             <td><form method="post" action="/paper/sell/{{ p.trade_id }}" class="inline-form"><input type="hidden" name="exit_date" value="{{ today }}" /><input type="number" step="0.05" name="exit_price" value="{{ p.last_close }}" required /><input type="hidden" name="exit_reason" value="MANUAL_EXIT" /><button type="submit" class="btn btn-danger">Paper Sell</button></form></td>
           </tr>{% endfor %}
         </tbody>
@@ -580,9 +590,12 @@
 
     {% if selected_page == "paper-closed" %}
     <section class="panel">
-      <div class="panel-header"><h2>Closed Paper Trades</h2></div>
-      {% if paper_summary.closed_trades %}<div style="overflow-x:auto;"><table><thead><tr><th>Symbol</th><th>Qty</th><th>Entry</th><th>Exit</th><th>Reason</th><th>Realized P&amp;L</th></tr></thead><tbody>
-        {% for p in paper_summary.closed_trades %}<tr><td>{{ p.symbol }}</td><td>{{ p.qty }}</td><td>{{ p.entry_date }} @ {{ "%.2f"|format(p.entry_price) }}</td><td>{{ p.exit_date }} @ {{ "%.2f"|format(p.exit_price) }}</td><td>{{ p.exit_reason }}</td><td class="{% if p.realized_pnl >= 0 %}pos-green{% else %}pos-red{% endif %}">{{ "%+.2f"|format(p.realized_pnl) }} ({{ "%+.2f"|format(p.return_pct) }}%)</td></tr>{% endfor %}
+      <div class="panel-header">
+        <h2>Closed Paper Trades</h2>
+        <span class="{% if paper_summary.realized_pnl >= 0 %}pos-green{% else %}pos-red{% endif %}">Total Realized P&amp;L: ₹{{ "%+.2f"|format(paper_summary.realized_pnl) }}</span>
+      </div>
+      {% if paper_summary.closed_trades %}<div style="overflow-x:auto;"><table><thead><tr><th>Symbol</th><th>Company</th><th>Qty</th><th>Entry</th><th>Exit</th><th>Reason</th><th>Realized P&amp;L</th></tr></thead><tbody>
+        {% for p in paper_summary.closed_trades %}<tr><td>{{ p.symbol }}</td><td>{{ p.company_name or "-" }}</td><td>{{ p.qty }}</td><td>{{ p.entry_date }} @ {{ "%.2f"|format(p.entry_price) }}</td><td>{{ p.exit_date }} @ {{ "%.2f"|format(p.exit_price) }}</td><td>{{ p.exit_reason }}</td><td class="{% if p.realized_pnl >= 0 %}pos-green{% else %}pos-red{% endif %}">{{ "%+.2f"|format(p.realized_pnl) }} ({{ "%+.2f"|format(p.return_pct) }}%)</td></tr>{% endfor %}
       </tbody></table></div>{% else %}<p style="color: var(--muted); margin: 0;">No closed paper trades.</p>{% endif %}
     </section>
     {% endif %}

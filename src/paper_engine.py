@@ -262,7 +262,15 @@ class PaperPortfolioManager:
                     """
                 ).fetchall()
             ]
-            closed = conn.execute("SELECT * FROM paper_trades WHERE status = 'CLOSED'").fetchall()
+            closed = conn.execute(
+                """
+                SELECT p.*, COALESCE(p.company_name, u.company_name) AS display_company_name
+                FROM paper_trades p
+                LEFT JOIN universe u ON u.symbol = p.symbol
+                WHERE p.status = 'CLOSED'
+                ORDER BY p.exit_date DESC, p.trade_id DESC
+                """
+            ).fetchall()
             ledger = [dict(row) for row in conn.execute("SELECT * FROM paper_ledger ORDER BY ledger_id").fetchall()]
 
         invested = 0.0
@@ -302,5 +310,11 @@ class PaperPortfolioManager:
             "win_rate_pct": round(wins / len(closed) * 100, 2) if closed else 0.0,
             "xirr_pct": compute_xirr(flows),
             "open_positions": open_positions,
-            "closed_trades": [dict(row) for row in closed],
+            "closed_trades": [
+                {
+                    **dict(row),
+                    "company_name": row["display_company_name"] or row["company_name"],
+                }
+                for row in closed
+            ],
         }

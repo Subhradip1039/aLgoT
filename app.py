@@ -235,8 +235,11 @@ def dashboard(request: Request, status: str = "NEW", page: str = "home") -> HTML
         else:
             pos["pnl_pct"] = None
 
+    new_signal_rows = _query_all("SELECT signal_type FROM signals_log WHERE status = 'NEW'")
     counts = {
-        "new_signals": len(_query_all("SELECT 1 FROM signals_log WHERE status = 'NEW'")),
+        "new_signals": len(new_signal_rows),
+        "new_buy_signals": sum(row["signal_type"] == "ENTRY" for row in new_signal_rows),
+        "new_sell_signals": sum(row["signal_type"] != "ENTRY" for row in new_signal_rows),
         "open_positions": len(open_positions),
         "paper_open_positions": len(paper_summary["open_positions"]),
         "active_universe": len(_query_all("SELECT 1 FROM universe WHERE is_active = 1")),
