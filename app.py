@@ -32,12 +32,13 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from db_manager import DatabaseManager
-from paper_engine import PaperPortfolioManager
+from paper_engine import PORTFOLIO_IDS, PaperPortfolioManager
 from signal_engine import compute_indicators
 
 DB_PATH = PROJECT_ROOT / "data" / "trading_signals.db"
 TEMPLATES_DIR = PROJECT_ROOT / "templates"
 DEFAULT_SCAN_TABLE = "test_symbols_niftyFLAT"
+DEFAULT_PORTFOLIO = "NIFTY_500_WORLD"
 SQLITE_TABLE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 app = FastAPI(title="aLgo.T Swing Trading", version="1.0.0")
@@ -67,8 +68,10 @@ def get_db() -> DatabaseManager:
     return DatabaseManager(str(DB_PATH))
 
 
-def get_paper_manager() -> PaperPortfolioManager:
-    return PaperPortfolioManager(get_db())
+def get_paper_manager(portfolio_id: str = DEFAULT_PORTFOLIO) -> PaperPortfolioManager:
+    if portfolio_id not in PORTFOLIO_IDS:
+        raise HTTPException(status_code=400, detail="Invalid paper portfolio")
+    return PaperPortfolioManager(get_db(), portfolio_id)
 
 
 def _query_all(sql: str, params: tuple = ()) -> list[dict]:
@@ -83,7 +86,17 @@ def _load_symbol_table() -> list[dict]:
     try:
         rows = _query_all(
             f"""
-            SELECT bse_symbol, company, bse_code, status, last_seen, screener_url
+            WITH ranked_scripts AS (
+                SELECT t.*,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY bse_symbol
+                           ORDER BY CASE WHEN UPPER(screener_url) LIKE '%CNX500%' THEN 0 ELSE 1 END,
+                                    screener_rank IS NULL, screener_rank, bse_symbol
+                       ) AS row_number
+                FROM {DEFAULT_SCAN_TABLE} AS t
+                WHERE script_name = ? AND status = 'ACTV'
+            )
+            SELECT bse_symbol, company, bse_code, market_cap, status, last_seen, screener_url, screener_rank
                    ,(SELECT signal_type FROM signals_log s WHERE s.symbol = t.bse_symbol
                      ORDER BY s.date DESC, s.signal_id DESC LIMIT 1) AS latest_signal_type
                    ,(SELECT date FROM signals_log s WHERE s.symbol = t.bse_symbol
@@ -93,10 +106,10 @@ def _load_symbol_table() -> list[dict]:
                    ,(SELECT exit_date FROM positions p WHERE p.symbol = t.bse_symbol
                      AND p.exit_date IS NOT NULL
                      ORDER BY p.exit_date DESC, p.trade_id DESC LIMIT 1) AS latest_sell_date
-            FROM {DEFAULT_SCAN_TABLE}
-            AS t
-            WHERE script_name = ?
-            ORDER BY CASE status WHEN 'ACTV' THEN 0 ELSE 1 END, bse_symbol
+            FROM ranked_scripts AS t
+            WHERE row_number = 1
+            ORDER BY market_cap IS NULL, market_cap DESC,
+                     screener_rank IS NULL, screener_rank, bse_symbol
             """,
             ("update_test_symbols",),
         )
@@ -186,11 +199,17 @@ def _start_action(name: str, action) -> str:
 
 
 @app.get("/", response_class=HTMLResponse)
-def dashboard(request: Request, status: str = "NEW", page: str = "home") -> HTMLResponse:
+def dashboard(
+    request: Request,
+    status: str = "NEW",
+    page: str = "home",
+    portfolio: str = DEFAULT_PORTFOLIO,
+) -> HTMLResponse:
     valid_statuses = {"NEW", "REVIEWED", "IGNORED", "ALL"}
     selected_status = status.upper() if status.upper() in valid_statuses else "NEW"
     valid_pages = {"home", "scripts", "signals", "paper-open", "paper-closed", "tracked"}
     selected_page = page if page in valid_pages else "home"
+    selected_portfolio = portfolio if portfolio in PORTFOLIO_IDS else DEFAULT_PORTFOLIO
 
     if selected_status == "ALL":
         signals = _query_all(
@@ -221,11 +240,12 @@ def dashboard(request: Request, status: str = "NEW", page: str = "home") -> HTML
                (SELECT close FROM daily_ohlcv d WHERE d.symbol = p.symbol ORDER BY date DESC LIMIT 1) AS last_close
         FROM positions p
         LEFT JOIN universe u ON p.symbol = u.symbol
-        WHERE p.state = 'OPEN'
+        WHERE p.state = 'OPEN' AND p.portfolio_id = ?
         ORDER BY p.entry_date DESC, p.trade_id DESC
-        """
+        """,
+        (selected_portfolio,),
     )
-    paper_summary = get_paper_manager().summary()
+    paper_summary = get_paper_manager(selected_portfolio).summary()
 
     for pos in open_positions:
         last_close = pos.get("last_close")
@@ -266,6 +286,8 @@ def dashboard(request: Request, status: str = "NEW", page: str = "home") -> HTML
             "counts": counts,
             "selected_status": selected_status,
             "selected_page": selected_page,
+            "selected_portfolio": selected_portfolio,
+            "portfolio_ids": PORTFOLIO_IDS,
             "default_symbol": default_symbol,
             "default_sl": default_sl,
             "today": datetime.now().strftime("%Y-%m-%d"),
@@ -348,15 +370,16 @@ def paper_buy(
     entry_date: str = Form(...),
     entry_price: float = Form(...),
     stop_loss: float = Form(...),
+    portfolio: str = Form(DEFAULT_PORTFOLIO),
 ) -> RedirectResponse:
     try:
-        get_paper_manager().buy(
+        get_paper_manager(portfolio).buy(
             signal_id, symbol.strip(), company_name.strip() or None, qty,
             entry_date.strip(), entry_price, stop_loss,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return RedirectResponse(url="/?message=Paper+buy+executed+in+virtual+wallet", status_code=303)
+    return RedirectResponse(url=f"/?portfolio={portfolio}&message=Paper+buy+executed+in+virtual+wallet", status_code=303)
 
 
 @app.post("/paper/sell/{trade_id}")
@@ -365,25 +388,26 @@ def paper_sell(
     exit_date: str = Form(...),
     exit_price: float = Form(...),
     exit_reason: str = Form("MANUAL_EXIT"),
+    portfolio: str = Form(DEFAULT_PORTFOLIO),
 ) -> RedirectResponse:
     try:
-        get_paper_manager().sell(trade_id, exit_date.strip(), exit_price, exit_reason.strip() or "MANUAL_EXIT")
+        get_paper_manager(portfolio).sell(trade_id, exit_date.strip(), exit_price, exit_reason.strip() or "MANUAL_EXIT")
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return RedirectResponse(url="/?message=Paper+sell+executed+in+virtual+wallet", status_code=303)
+    return RedirectResponse(url=f"/?page=paper-open&portfolio={portfolio}&message=Paper+sell+executed+in+virtual+wallet", status_code=303)
 
 
 @app.post("/paper/reset")
-def paper_reset(confirm: str = Form("")) -> RedirectResponse:
+def paper_reset(confirm: str = Form(""), portfolio: str = Form(DEFAULT_PORTFOLIO)) -> RedirectResponse:
     if confirm != "RESET":
         raise HTTPException(status_code=400, detail="Type RESET to confirm wallet reset")
-    get_paper_manager().reset()
-    return RedirectResponse(url="/?message=Paper+wallet+reset+to+Rs+500000", status_code=303)
+    get_paper_manager(portfolio).reset()
+    return RedirectResponse(url=f"/?portfolio={portfolio}&message=Paper+portfolio+reset+to+Rs+500000", status_code=303)
 
 
 @app.get("/api/paper/summary")
-def paper_summary() -> JSONResponse:
-    return JSONResponse(get_paper_manager().summary())
+def paper_summary(portfolio: str = DEFAULT_PORTFOLIO) -> JSONResponse:
+    return JSONResponse(get_paper_manager(portfolio).summary())
 
 
 @app.post("/settings/indmoney-token")
@@ -456,14 +480,16 @@ def open_manual_position(
     entry_date: str = Form(...),
     entry_price: float = Form(...),
     stop_loss: float = Form(...),
+    portfolio: str = Form(DEFAULT_PORTFOLIO),
 ) -> RedirectResponse:
     db = get_db()
-    db.open_position(symbol.strip(), entry_date.strip(), float(entry_price), float(stop_loss))
+    get_paper_manager(portfolio)
+    db.open_position(symbol.strip(), entry_date.strip(), float(entry_price), float(stop_loss), portfolio)
     if signal_id is not None:
         with db.get_connection() as conn:
             conn.execute("UPDATE signals_log SET status = 'REVIEWED' WHERE signal_id = ?", (signal_id,))
             conn.commit()
-    return RedirectResponse(url="/", status_code=303)
+    return RedirectResponse(url=f"/?portfolio={portfolio}", status_code=303)
 
 
 @app.post("/positions/{trade_id}/close")
@@ -471,7 +497,9 @@ def close_manual_position(
     trade_id: int,
     exit_date: str = Form(...),
     exit_price: float = Form(...),
+    portfolio: str = Form(DEFAULT_PORTFOLIO),
 ) -> RedirectResponse:
     db = get_db()
-    db.close_position(trade_id, exit_date.strip(), float(exit_price))
-    return RedirectResponse(url="/", status_code=303)
+    get_paper_manager(portfolio)
+    db.close_position(trade_id, exit_date.strip(), float(exit_price), portfolio)
+    return RedirectResponse(url=f"/?page=tracked&portfolio={portfolio}", status_code=303)

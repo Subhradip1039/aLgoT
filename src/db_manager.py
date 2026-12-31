@@ -104,6 +104,23 @@ class DatabaseManager:
                     updated_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS paper_portfolios (
+                    portfolio_id TEXT PRIMARY KEY,
+                    display_name TEXT NOT NULL UNIQUE,
+                    initial_capital REAL NOT NULL DEFAULT 500000.00,
+                    available_cash REAL NOT NULL DEFAULT 500000.00,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS paper_portfolio_symbols (
+                    portfolio_id TEXT NOT NULL,
+                    symbol TEXT NOT NULL,
+                    source_url TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (portfolio_id, symbol),
+                    FOREIGN KEY (portfolio_id) REFERENCES paper_portfolios(portfolio_id)
+                );
+
                 CREATE TABLE IF NOT EXISTS paper_trades (
                     trade_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     signal_id INTEGER,
@@ -124,6 +141,7 @@ class DatabaseManager:
                     net_sell_proceeds REAL,
                     realized_pnl REAL,
                     return_pct REAL,
+                    portfolio_id TEXT NOT NULL DEFAULT 'NIFTY_500_WORLD',
                     status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'CLOSED'))
                 );
 
@@ -133,12 +151,14 @@ class DatabaseManager:
                     txn_type TEXT NOT NULL CHECK (txn_type IN ('DEPOSIT', 'BUY_DEBIT', 'SELL_CREDIT', 'RESET')),
                     trade_id INTEGER,
                     symbol TEXT,
+                    portfolio_id TEXT NOT NULL DEFAULT 'NIFTY_500_WORLD',
                     amount REAL NOT NULL,
                     balance_after REAL NOT NULL,
                     notes TEXT
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_paper_trades_status ON paper_trades(status, symbol);
+                CREATE INDEX IF NOT EXISTS idx_paper_trades_portfolio ON paper_trades(portfolio_id, status);
                 CREATE INDEX IF NOT EXISTS idx_paper_ledger_date ON paper_ledger(txn_date);
 
                 CREATE TABLE IF NOT EXISTS ohlcv_corporate_actions (
@@ -167,11 +187,88 @@ class DatabaseManager:
             now = datetime.now().strftime("%Y-%m-%d")
             cursor.execute(
                 """
+                INSERT OR IGNORE INTO paper_portfolios
+                (portfolio_id, display_name, initial_capital, available_cash, updated_at)
+                SELECT 'NIFTY_500_WORLD', 'NIFTY_500_WORLD', initial_capital, available_cash, updated_at
+                FROM paper_wallet WHERE wallet_id = 1
+                """
+            )
+            cursor.execute(
+                """
+                INSERT OR IGNORE INTO paper_portfolios
+                (portfolio_id, display_name, initial_capital, available_cash, updated_at)
+                VALUES ('NIFTY_200_WORLD', 'NIFTY_200_WORLD', ?, ?, ?)
+                """,
+                (INITIAL_CAPITAL, INITIAL_CAPITAL, now),
+            )
+            for table_name in ("paper_trades", "paper_ledger", "positions"):
+                columns = {
+                    column["name"]
+                    for column in cursor.execute(f"PRAGMA table_info({table_name})").fetchall()
+                }
+                if "portfolio_id" not in columns:
+                    cursor.execute(
+                        f"ALTER TABLE {table_name} ADD COLUMN portfolio_id TEXT "
+                        "NOT NULL DEFAULT 'NIFTY_500_WORLD'"
+                    )
+            screener_tables = cursor.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'test_symbols_%'"
+            ).fetchall()
+            for table_row in screener_tables:
+                screener_table = table_row["name"]
+                columns = {
+                    column["name"]
+                    for column in cursor.execute(
+                        f"PRAGMA table_info({self._validate_table_name(screener_table)})"
+                    ).fetchall()
+                }
+                if "screener_rank" not in columns:
+                    cursor.execute(
+                        f"ALTER TABLE {self._validate_table_name(screener_table)} "
+                        "ADD COLUMN screener_rank INTEGER"
+                    )
+                if "market_cap" not in columns:
+                    cursor.execute(
+                        f"ALTER TABLE {self._validate_table_name(screener_table)} "
+                        "ADD COLUMN market_cap REAL"
+                    )
+                if "market_cap_updated_at" not in columns:
+                    cursor.execute(
+                        f"ALTER TABLE {self._validate_table_name(screener_table)} "
+                        "ADD COLUMN market_cap_updated_at TEXT"
+                    )
+            for table_row in screener_tables:
+                screener_table = self._validate_table_name(table_row["name"])
+                cursor.execute(
+                    f"""
+                    INSERT OR IGNORE INTO paper_portfolio_symbols
+                    (portfolio_id, symbol, source_url, updated_at)
+                    SELECT CASE
+                             WHEN UPPER(screener_url) LIKE '%CNX200%' THEN 'NIFTY_200_WORLD'
+                             WHEN UPPER(screener_url) LIKE '%CNX500%' THEN 'NIFTY_500_WORLD'
+                           END,
+                           bse_symbol, screener_url, COALESCE(last_seen, ?)
+                    FROM {screener_table}
+                    WHERE status = 'ACTV'
+                      AND (UPPER(screener_url) LIKE '%CNX200%' OR UPPER(screener_url) LIKE '%CNX500%')
+                    """,
+                    (now,),
+                )
+            cursor.execute(
+                """
                 INSERT OR IGNORE INTO paper_wallet
                 (wallet_id, initial_capital, available_cash, updated_at)
                 VALUES (1, ?, ?, ?)
                 """,
                 (INITIAL_CAPITAL, INITIAL_CAPITAL, now),
+            )
+            cursor.execute(
+                """
+                INSERT OR IGNORE INTO paper_portfolios
+                (portfolio_id, display_name, initial_capital, available_cash, updated_at)
+                SELECT 'NIFTY_500_WORLD', 'NIFTY_500_WORLD', initial_capital, available_cash, updated_at
+                FROM paper_wallet WHERE wallet_id = 1
+                """
             )
             if cursor.execute("SELECT 1 FROM paper_ledger LIMIT 1").fetchone() is None:
                 cursor.execute(
@@ -182,6 +279,19 @@ class DatabaseManager:
                     """,
                     (now, -INITIAL_CAPITAL, INITIAL_CAPITAL),
                 )
+            for portfolio_id in ("NIFTY_500_WORLD", "NIFTY_200_WORLD"):
+                if cursor.execute(
+                    "SELECT 1 FROM paper_ledger WHERE portfolio_id = ? LIMIT 1",
+                    (portfolio_id,),
+                ).fetchone() is None:
+                    cursor.execute(
+                        """
+                        INSERT INTO paper_ledger
+                        (txn_date, txn_type, portfolio_id, amount, balance_after, notes)
+                        VALUES (?, 'DEPOSIT', ?, ?, ?, 'Initial virtual paper-trading capital')
+                        """,
+                        (now, portfolio_id, -INITIAL_CAPITAL, INITIAL_CAPITAL),
+                    )
             conn.commit()
 
     def ingest_screener_csv(self, csv_path: str = "data/screener_export.csv", sector_type: str = "NON_FIN") -> int:
@@ -291,6 +401,12 @@ class DatabaseManager:
         """Upsert a Screener snapshot while retaining inactive historical rows."""
         table_name = self._validate_table_name(table_name)
         today = datetime.now().strftime("%Y-%m-%d")
+        screener_url_upper = screener_url.upper()
+        portfolio_id = (
+            "NIFTY_200_WORLD" if "CNX200" in screener_url_upper
+            else "NIFTY_500_WORLD" if "CNX500" in screener_url_upper
+            else None
+        )
         with self.get_connection() as conn:
             conn.execute(
                 f"""
@@ -300,6 +416,9 @@ class DatabaseManager:
                     bse_symbol TEXT NOT NULL,
                     company TEXT NOT NULL,
                     bse_code TEXT NOT NULL,
+                    market_cap REAL,
+                    market_cap_updated_at TEXT,
+                    screener_rank INTEGER,
                     status TEXT NOT NULL CHECK (status IN ('ACTV', 'INACTV')),
                     added_date TEXT NOT NULL,
                     last_seen TEXT NOT NULL,
@@ -307,6 +426,21 @@ class DatabaseManager:
                 )
                 """
             )
+            columns = {
+                row["name"]
+                for row in conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+            }
+            if "screener_rank" not in columns:
+                conn.execute(f"ALTER TABLE {table_name} ADD COLUMN screener_rank INTEGER")
+            if "market_cap" not in columns:
+                conn.execute(f"ALTER TABLE {table_name} ADD COLUMN market_cap REAL")
+            if "market_cap_updated_at" not in columns:
+                conn.execute(f"ALTER TABLE {table_name} ADD COLUMN market_cap_updated_at TEXT")
+            if portfolio_id:
+                conn.execute(
+                    "DELETE FROM paper_portfolio_symbols WHERE portfolio_id = ? AND source_url = ?",
+                    (portfolio_id, screener_url),
+                )
             conn.execute(
                 f"""
                 UPDATE {table_name}
@@ -327,16 +461,35 @@ class DatabaseManager:
                     f"""
                     INSERT INTO {table_name}
                     (script_name, screener_url, bse_symbol, company, bse_code,
-                     status, added_date, last_seen)
-                    VALUES (?, ?, ?, ?, ?, 'ACTV', ?, ?)
+                     screener_rank, status, added_date, last_seen)
+                    VALUES (?, ?, ?, ?, ?, ?, 'ACTV', ?, ?)
                     ON CONFLICT(script_name, screener_url, bse_symbol) DO UPDATE SET
                         company = excluded.company,
                         bse_code = excluded.bse_code,
+                        screener_rank = excluded.screener_rank,
                         status = 'ACTV',
                         last_seen = excluded.last_seen
                     """,
-                    (script_name, screener_url, bse_symbol, company, bse_code, today, today),
+                    (
+                        script_name,
+                        screener_url,
+                        bse_symbol,
+                        company,
+                        bse_code,
+                        row.get("screener_rank"),
+                        today,
+                        today,
+                    ),
                 )
+                if portfolio_id:
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO paper_portfolio_symbols
+                        (portfolio_id, symbol, source_url, updated_at)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (portfolio_id, bse_symbol, screener_url, today),
+                    )
                 saved += 1
             conn.commit()
         return saved
@@ -354,6 +507,30 @@ class DatabaseManager:
             rows = conn.execute(f"SELECT bse_symbol FROM {table_name}").fetchall()
         return {str(row["bse_symbol"]) for row in rows}
 
+    def update_market_caps(
+        self,
+        table_name: str,
+        script_name: str,
+        market_caps: dict[str, float],
+    ) -> int:
+        """Persist INDmoney market caps for active rows in a Screener table."""
+        table_name = self._validate_table_name(table_name)
+        today = datetime.now().strftime("%Y-%m-%d")
+        with self.get_connection() as conn:
+            updated = 0
+            for symbol, market_cap in market_caps.items():
+                cursor = conn.execute(
+                    f"""
+                    UPDATE {table_name}
+                    SET market_cap = ?, market_cap_updated_at = ?
+                    WHERE script_name = ? AND status = 'ACTV' AND bse_symbol = ?
+                    """,
+                    (market_cap, today, script_name, symbol),
+                )
+                updated += cursor.rowcount
+            conn.commit()
+        return updated
+
     def ingest_test_symbols(
         self, table_name: str, script_name: str = "update_test_symbols"
     ) -> int:
@@ -362,10 +539,11 @@ class DatabaseManager:
         with self.get_connection() as conn:
             rows = conn.execute(
                 f"""
-                SELECT company, bse_symbol
+                SELECT bse_symbol, MAX(company) AS company, MIN(screener_rank) AS screener_rank
                 FROM {table_name}
                 WHERE script_name = ? AND status = 'ACTV'
-                ORDER BY bse_symbol
+                GROUP BY bse_symbol
+                ORDER BY screener_rank IS NULL, screener_rank, bse_symbol
                 """,
                 (script_name,),
             ).fetchall()
@@ -524,25 +702,38 @@ class DatabaseManager:
             )
             conn.commit()
 
-    def open_position(self, symbol: str, entry_date: str, entry_price: float, stop_loss: float) -> None:
+    def open_position(
+        self,
+        symbol: str,
+        entry_date: str,
+        entry_price: float,
+        stop_loss: float,
+        portfolio_id: str = "NIFTY_500_WORLD",
+    ) -> None:
         with self.get_connection() as conn:
             conn.execute(
                 """
-                INSERT INTO positions (symbol, entry_date, entry_price, stop_loss, state)
-                VALUES (?, ?, ?, ?, 'OPEN')
+                INSERT INTO positions (symbol, entry_date, entry_price, stop_loss, portfolio_id, state)
+                VALUES (?, ?, ?, ?, ?, 'OPEN')
                 """,
-                (symbol, entry_date, entry_price, stop_loss),
+                (symbol, entry_date, entry_price, stop_loss, portfolio_id),
             )
             conn.commit()
 
-    def close_position(self, trade_id: int, exit_date: str, exit_price: float) -> None:
+    def close_position(
+        self,
+        trade_id: int,
+        exit_date: str,
+        exit_price: float,
+        portfolio_id: str = "NIFTY_500_WORLD",
+    ) -> None:
         with self.get_connection() as conn:
             conn.execute(
                 """
                 UPDATE positions
                 SET exit_date = ?, exit_price = ?, state = 'CLOSED'
-                WHERE trade_id = ?
+                WHERE trade_id = ? AND portfolio_id = ?
                 """,
-                (exit_date, exit_price, trade_id),
+                (exit_date, exit_price, trade_id, portfolio_id),
             )
             conn.commit()

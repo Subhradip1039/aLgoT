@@ -25,6 +25,7 @@ class INDmoneyClient:
     BASE_URL = "https://api.indstocks.com"
     TOKEN_ENV_VAR = "INDSTOCKS_TOKEN"
     MAX_HISTORICAL_CODES = 5
+    MAX_QUOTE_CODES = 10
     DAILY_WINDOW_DAYS = 360
 
     def __init__(self, token: str | None = None, timeout: int = 30) -> None:
@@ -98,6 +99,28 @@ class INDmoneyClient:
                 "These BSE codes were not found in INDmoney's equity instrument master: "
                 + ", ".join(missing)
             )
+
+    def get_market_caps(self, scrip_codes: list[str]) -> dict[str, float]:
+        """Return available market caps from INDmoney full quotes."""
+        market_caps: dict[str, float] = {}
+        for start in range(0, len(scrip_codes), self.MAX_QUOTE_CODES):
+            batch = scrip_codes[start:start + self.MAX_QUOTE_CODES]
+            if not batch:
+                continue
+            payload = json.loads(
+                self._request("/market/quotes/full", {"scrip-codes": ",".join(batch)})
+            )
+            for code, quote in payload.get("data", {}).items():
+                value = quote.get("market_cap")
+                if value in (None, ""):
+                    continue
+                try:
+                    market_caps[code] = float(str(value).replace(",", ""))
+                except (TypeError, ValueError):
+                    continue
+            if start + self.MAX_QUOTE_CODES < len(scrip_codes):
+                time.sleep(0.25)
+        return market_caps
 
     def get_historical_candles(
         self, scrip_codes: list[str], start: datetime, end: datetime

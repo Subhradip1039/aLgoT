@@ -8,6 +8,7 @@
 Extend the local **Hybrid 9-21-50 Swing Signal System** (`data/trading_signals.db` + FastAPI dashboard) with a **Virtual Paper-Trading Portal** starting with a **₹5,00,000** simulated wallet.
 
 * **Zero Real-Money Execution:** All buy/sell executions occur strictly inside SQLite (`data/trading_signals.db`). No live broker orders are placed.
+* **Independent Universe Portfolios:** The shared signal algorithm can be evaluated against the same symbol table while paper performance is tracked separately for `NIFTY_500_WORLD` and `NIFTY_200_WORLD`, each with its own ₹5,00,000 starting wallet.
 * **Signal-Driven Workflow:**
   1. **Manual / One-Click Entry from `ENTRY` Signals:** Review `NEW` buy signals on the web portal, enter desired quantity (or use suggested position sizing), and execute a simulated **CNC (Equity Delivery) Buy** from the virtual wallet.
   2. **Automated Daily Price & Exit Tracking:** When `run_daily.py` syncs EOD candles and runs `evaluate_exit_signal()`, any open paper position that triggers an `EXIT_STOP_LOSS`, `EXIT_TRAILING_9EMA`, or `EXIT_21EMA_BREAK` signal is **automatically closed** at that day's EOD close price (or next-open simulated fill), deducting realistic Indian delivery sell charges and crediting net proceeds back to the virtual wallet.
@@ -52,6 +53,12 @@ Every simulated **BUY** and **SELL** leg calculates exact transaction costs befo
 ---
 
 ## 3. SQLite Database Schema Extensions (`data/trading_signals.db`)
+
+`paper_portfolios` stores one cash balance per portfolio profile, and
+`paper_portfolio_symbols` records which active Screener constituents belong to
+each profile. `paper_trades`, `paper_ledger`, and legacy manual `positions`
+carry `portfolio_id`; existing paper state is assigned to `NIFTY_500_WORLD`
+and `NIFTY_200_WORLD` is initialized with fresh ₹5,00,000 capital.
 
 Add three parameterized tables to `DatabaseManager.init_db()` while keeping `signals_log`, `daily_ohlcv`, and `test_symbols_nifty200` intact:
 

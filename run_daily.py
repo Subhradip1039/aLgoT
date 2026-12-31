@@ -53,7 +53,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from db_manager import DatabaseManager
 from bse_client import BSECorporateActionError, BSECorporateActionsClient
-from indmoney_client import INDmoneyClient
+from indmoney_client import INDmoneyClient, IndmoneyAPIError
 from paper_engine import PaperPortfolioManager
 from signal_engine import evaluate_entry_signal, evaluate_exit_signal
 
@@ -291,6 +291,16 @@ def run_pipeline(
 
     client = INDmoneyClient()
     client.validate_bse_codes([symbol.removeprefix("BSE_") for symbol in symbols])
+    try:
+        market_caps = client.get_market_caps(symbols)
+        updated_market_caps = db.update_market_caps(
+            table_name, TEST_SYMBOLS_SCRIPT, market_caps
+        )
+        print(
+            f"[INFO] Updated market capitalization for {updated_market_caps} symbols"
+        )
+    except IndmoneyAPIError as exc:
+        print(f"[WARN] Market-cap refresh failed; continuing signal scan: {exc}")
     print("[INFO] Universe validated; running Hybrid 9-21-50 swing scan (no index regime gate)")
 
     history = sync_history(db, client, symbols)

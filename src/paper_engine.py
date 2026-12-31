@@ -9,6 +9,7 @@ from signal_engine import evaluate_exit_signal
 
 
 INITIAL_CAPITAL = 500_000.00
+PORTFOLIO_IDS = ("NIFTY_500_WORLD", "NIFTY_200_WORLD")
 
 
 def calculate_delivery_charges(
@@ -94,8 +95,11 @@ def compute_xirr(cashflows: list[tuple[str, float]], guess: float = 0.15) -> flo
 class PaperPortfolioManager:
     """Manage virtual wallet state using atomic SQLite transactions."""
 
-    def __init__(self, db):
+    def __init__(self, db, portfolio_id: str = "NIFTY_500_WORLD"):
+        if portfolio_id not in PORTFOLIO_IDS:
+            raise ValueError(f"Unknown paper portfolio: {portfolio_id}")
         self.db = db
+        self.portfolio_id = portfolio_id
 
     @staticmethod
     def _today() -> str:
@@ -116,12 +120,29 @@ class PaperPortfolioManager:
             raise ValueError("Quantity must be greater than zero")
         charges = calculate_delivery_charges(entry_price, qty, "BUY")
         with self.db.get_connection() as conn:
-            wallet = conn.execute("SELECT * FROM paper_wallet WHERE wallet_id = 1").fetchone()
+            wallet = conn.execute(
+                "SELECT * FROM paper_portfolios WHERE portfolio_id = ?",
+                (self.portfolio_id,),
+            ).fetchone()
             if wallet is None:
-                raise ValueError("Paper wallet is not initialized")
+                raise ValueError("Paper portfolio is not initialized")
+            eligible = conn.execute(
+                """
+                SELECT 1 FROM paper_portfolio_symbols
+                WHERE portfolio_id = ? AND symbol = ?
+                LIMIT 1
+                """,
+                (self.portfolio_id, symbol),
+            ).fetchone()
+            if eligible is None:
+                raise ValueError(f"{symbol} is not part of {self.portfolio_id}")
             duplicate = conn.execute(
-                "SELECT 1 FROM paper_trades WHERE symbol = ? AND status = 'OPEN' LIMIT 1",
-                (symbol,),
+                """
+                SELECT 1 FROM paper_trades
+                WHERE portfolio_id = ? AND symbol = ? AND status = 'OPEN'
+                LIMIT 1
+                """,
+                (self.portfolio_id, symbol),
             ).fetchone()
             if duplicate:
                 raise ValueError(f"An open paper position already exists for {symbol}")
@@ -132,28 +153,28 @@ class PaperPortfolioManager:
                 """
                 INSERT INTO paper_trades
                 (signal_id, symbol, company_name, qty, entry_date, entry_price, stop_loss,
-                 buy_turnover, buy_charges, net_buy_cost, status)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN')
+                 buy_turnover, buy_charges, net_buy_cost, portfolio_id, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN')
                 """,
                 (
                     signal_id, symbol, company_name, qty, entry_date, entry_price,
                     stop_loss, charges["turnover"], charges["total_charges"],
-                    charges["net_amount"],
+                    charges["net_amount"], self.portfolio_id,
                 ),
             )
             trade_id = cursor.lastrowid
             balance = round(float(wallet["available_cash"]) - charges["net_amount"], 2)
             conn.execute(
-                "UPDATE paper_wallet SET available_cash = ?, updated_at = ? WHERE wallet_id = 1",
-                (balance, now),
+                "UPDATE paper_portfolios SET available_cash = ?, updated_at = ? WHERE portfolio_id = ?",
+                (balance, now, self.portfolio_id),
             )
             conn.execute(
                 """
                 INSERT INTO paper_ledger
-                (txn_date, txn_type, trade_id, symbol, amount, balance_after, notes)
-                VALUES (?, 'BUY_DEBIT', ?, ?, ?, ?, ?)
+                (txn_date, txn_type, trade_id, symbol, portfolio_id, amount, balance_after, notes)
+                VALUES (?, 'BUY_DEBIT', ?, ?, ?, ?, ?, ?)
                 """,
-                (entry_date, trade_id, symbol, -charges["net_amount"], balance, "Paper CNC buy"),
+                (entry_date, trade_id, symbol, self.portfolio_id, -charges["net_amount"], balance, "Paper CNC buy"),
             )
             if signal_id is not None:
                 conn.execute("UPDATE signals_log SET status = 'REVIEWED' WHERE signal_id = ?", (signal_id,))
@@ -162,7 +183,11 @@ class PaperPortfolioManager:
     def sell(self, trade_id: int, exit_date: str, exit_price: float, exit_reason: str) -> dict:
         with self.db.get_connection() as conn:
             trade = conn.execute(
-                "SELECT * FROM paper_trades WHERE trade_id = ? AND status = 'OPEN'", (trade_id,)
+                """
+                SELECT * FROM paper_trades
+                WHERE trade_id = ? AND portfolio_id = ? AND status = 'OPEN'
+                """,
+                (trade_id, self.portfolio_id),
             ).fetchone()
             if trade is None:
                 raise ValueError("Open paper trade not found")
@@ -170,7 +195,10 @@ class PaperPortfolioManager:
             proceeds = charges["net_amount"]
             pnl = round(proceeds - float(trade["net_buy_cost"]), 2)
             return_pct = round(pnl / float(trade["net_buy_cost"]) * 100, 2)
-            wallet = conn.execute("SELECT available_cash FROM paper_wallet WHERE wallet_id = 1").fetchone()
+            wallet = conn.execute(
+                "SELECT available_cash FROM paper_portfolios WHERE portfolio_id = ?",
+                (self.portfolio_id,),
+            ).fetchone()
             balance = round(float(wallet["available_cash"]) + proceeds, 2)
             conn.execute(
                 """
@@ -186,16 +214,16 @@ class PaperPortfolioManager:
                 ),
             )
             conn.execute(
-                "UPDATE paper_wallet SET available_cash = ?, updated_at = ? WHERE wallet_id = 1",
-                (balance, self._today()),
+                "UPDATE paper_portfolios SET available_cash = ?, updated_at = ? WHERE portfolio_id = ?",
+                (balance, self._today(), self.portfolio_id),
             )
             conn.execute(
                 """
                 INSERT INTO paper_ledger
-                (txn_date, txn_type, trade_id, symbol, amount, balance_after, notes)
-                VALUES (?, 'SELL_CREDIT', ?, ?, ?, ?, ?)
+                (txn_date, txn_type, trade_id, symbol, portfolio_id, amount, balance_after, notes)
+                VALUES (?, 'SELL_CREDIT', ?, ?, ?, ?, ?, ?)
                 """,
-                (exit_date, trade_id, trade["symbol"], proceeds, balance, exit_reason),
+                (exit_date, trade_id, trade["symbol"], self.portfolio_id, proceeds, balance, exit_reason),
             )
         return {"trade_id": trade_id, "symbol": trade["symbol"], "pnl": pnl, "charges": charges}
 
@@ -209,7 +237,9 @@ class PaperPortfolioManager:
             signal = evaluate_exit_signal(frame, float(trade["stop_loss"])) if not frame.empty else None
             if signal is None:
                 continue
-            result = self.sell(trade["trade_id"], signal["date"], signal["close_price"], signal["signal_type"])
+            result = PaperPortfolioManager(self.db, trade["portfolio_id"]).sell(
+                trade["trade_id"], signal["date"], signal["close_price"], signal["signal_type"]
+            )
             with self.db.get_connection() as conn:
                 conn.execute(
                     """
@@ -226,31 +256,34 @@ class PaperPortfolioManager:
         return closed
 
     def reset(self) -> None:
-        """Reset the virtual wallet and remove its paper-trading history."""
+        """Reset this virtual portfolio and remove its paper-trading history."""
         now = self._today()
         with self.db.get_connection() as conn:
-            conn.execute("DELETE FROM paper_trades")
-            conn.execute("DELETE FROM paper_ledger")
+            conn.execute("DELETE FROM paper_trades WHERE portfolio_id = ?", (self.portfolio_id,))
+            conn.execute("DELETE FROM paper_ledger WHERE portfolio_id = ?", (self.portfolio_id,))
             conn.execute(
                 """
-                UPDATE paper_wallet
+                UPDATE paper_portfolios
                 SET initial_capital = ?, available_cash = ?, updated_at = ?
-                WHERE wallet_id = 1
+                WHERE portfolio_id = ?
                 """,
-                (INITIAL_CAPITAL, INITIAL_CAPITAL, now),
+                (INITIAL_CAPITAL, INITIAL_CAPITAL, now, self.portfolio_id),
             )
             conn.execute(
                 """
                 INSERT INTO paper_ledger
-                (txn_date, txn_type, amount, balance_after, notes)
-                VALUES (?, 'RESET', ?, ?, 'Paper wallet reset')
+                (txn_date, txn_type, portfolio_id, amount, balance_after, notes)
+                VALUES (?, 'RESET', ?, ?, ?, 'Paper portfolio reset')
                 """,
-                (now, -INITIAL_CAPITAL, INITIAL_CAPITAL),
+                (now, self.portfolio_id, -INITIAL_CAPITAL, INITIAL_CAPITAL),
             )
 
     def summary(self) -> dict:
         with self.db.get_connection() as conn:
-            wallet = dict(conn.execute("SELECT * FROM paper_wallet WHERE wallet_id = 1").fetchone())
+            wallet = dict(conn.execute(
+                "SELECT * FROM paper_portfolios WHERE portfolio_id = ?",
+                (self.portfolio_id,),
+            ).fetchone())
             open_trades = [
                 dict(row)
                 for row in conn.execute(
@@ -258,20 +291,23 @@ class PaperPortfolioManager:
                     SELECT p.*, COALESCE(p.company_name, u.company_name) AS display_company_name
                     FROM paper_trades p
                     LEFT JOIN universe u ON u.symbol = p.symbol
-                    WHERE p.status = 'OPEN'
+                    WHERE p.portfolio_id = ? AND p.status = 'OPEN'
                     """
-                ).fetchall()
+                , (self.portfolio_id,)).fetchall()
             ]
             closed = conn.execute(
                 """
                 SELECT p.*, COALESCE(p.company_name, u.company_name) AS display_company_name
                 FROM paper_trades p
                 LEFT JOIN universe u ON u.symbol = p.symbol
-                WHERE p.status = 'CLOSED'
+                WHERE p.portfolio_id = ? AND p.status = 'CLOSED'
                 ORDER BY p.exit_date DESC, p.trade_id DESC
                 """
-            ).fetchall()
-            ledger = [dict(row) for row in conn.execute("SELECT * FROM paper_ledger ORDER BY ledger_id").fetchall()]
+            , (self.portfolio_id,)).fetchall()
+            ledger = [dict(row) for row in conn.execute(
+                "SELECT * FROM paper_ledger WHERE portfolio_id = ? ORDER BY ledger_id",
+                (self.portfolio_id,),
+            ).fetchall()]
 
         invested = 0.0
         holdings = 0.0
