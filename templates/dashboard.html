@@ -354,7 +354,7 @@
     {% if selected_page == "home" %}
     <section class="panel">
       <div class="panel-header">
-        <h2>Triggers and Runtime Settings</h2>
+        <h2>Triggers and Runtime Settings — {{ selected_world }}</h2>
         <span class="badge-zero">{{ "INDmoney token loaded" if token_loaded else "INDmoney token not loaded" }}</span>
       </div>
       <div class="control-grid">
@@ -392,7 +392,7 @@
 
     <section class="panel">
       <div class="panel-header">
-        <h2>Virtual Paper Wallet</h2>
+        <h2>Virtual Paper Wallet Summary — {{ selected_world }}</h2>
         <form method="post" action="/paper/reset" class="inline-form" onsubmit="return confirm('Reset this virtual paper portfolio and restore Rs 500000?');">
           <input type="hidden" name="confirm" value="RESET" />
           <input type="hidden" name="portfolio" value="{{ selected_portfolio }}" />
@@ -411,9 +411,14 @@
       </div>
     </section>
 
-    <section class="stats">
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Signal and Position Summary — {{ selected_world }}</h2>
+        <span class="legend">All counts below are limited to this portfolio.</span>
+      </div>
+      <div class="stats">
       <div class="stat-card">
-        <div class="stat-label">New Signals</div>
+        <div class="stat-label">New Signals — {{ selected_world }}</div>
         <div class="stat-val">
           {% if counts.new_signals %}
           <div>BUY SIGNAL: {{ counts.new_buy_signals }}</div>
@@ -422,16 +427,17 @@
         </div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Open Positions</div>
+        <div class="stat-label">Open Positions — {{ selected_world }}</div>
         <div class="stat-val">{{ counts.open_positions }}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Open Paper Positions</div>
+        <div class="stat-label">Open Paper Positions — {{ selected_world }}</div>
         <div class="stat-val">{{ counts.paper_open_positions }}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Active Universe ({{ default_scan_table }})</div>
+        <div class="stat-label">Active Universe — {{ selected_world }}</div>
         <div class="stat-val">{{ counts.active_universe }}</div>
+      </div>
       </div>
     </section>
     {% endif %}
@@ -439,7 +445,7 @@
     {% if selected_page == "scripts" %}
     <section class="panel">
       <div class="panel-header">
-        <h2>Scripts in {{ default_scan_table }} ({{ scripts|length }})</h2>
+        <h2>List of Companies in the Index ({{ scripts|length }})</h2>
         <span class="legend">Showing active Screener constituents in market-cap rank order.</span>
       </div>
       {% if scripts %}
@@ -452,11 +458,11 @@
         <input id="filter-company" type="search" placeholder="Filter company name" oninput="filterScripts()" />
         <input id="filter-bse-code" type="search" placeholder="Filter BSE code" oninput="filterScripts()" />
         <input id="filter-signal" type="search" placeholder="Filter latest signal" oninput="filterScripts()" />
-        <input id="filter-activity" type="search" placeholder="Filter last activity" oninput="filterScripts()" />
+        <input id="filter-activity" type="search" placeholder="Filter last activity - {{ selected_world }}" oninput="filterScripts()" />
       </div>
       <div class="script-table">
         <table id="scripts-table">
-          <thead><tr><th>#</th><th>Company</th><th>BSE Code</th><th>Market Cap</th><th>Last Activity</th><th>Latest Signal</th><th>Chart</th></tr></thead>
+          <thead><tr><th>#</th><th>Company</th><th>BSE Code</th><th>Market Cap</th><th>Last Activity - {{ selected_world }}</th><th>Latest Signal</th><th>Chart</th></tr></thead>
           <tbody>
             {% for script in scripts %}
             <tr data-company="{{ script.company|lower }}" data-bse-code="{{ script.bse_code|lower }}" data-market-cap="{{ script.market_cap or 0 }}" data-signal="{{ (script.latest_signal_type or '')|lower }}" data-activity="{{ (script.last_activity or '')|lower }}">
@@ -506,10 +512,10 @@
       <div class="panel-header">
         <h2>Signals Log ({{ selected_status }})</h2>
         <div class="tabs">
-          <a class="btn {% if selected_status == 'NEW' %}active{% endif %}" href="/?status=NEW">NEW</a>
-          <a class="btn {% if selected_status == 'REVIEWED' %}active{% endif %}" href="/?status=REVIEWED">REVIEWED</a>
-          <a class="btn {% if selected_status == 'IGNORED' %}active{% endif %}" href="/?status=IGNORED">IGNORED</a>
-          <a class="btn {% if selected_status == 'ALL' %}active{% endif %}" href="/?status=ALL">ALL</a>
+          <a class="btn {% if selected_status == 'NEW' %}active{% endif %}" href="/?page=signals&amp;status=NEW&amp;portfolio={{ selected_portfolio }}">NEW</a>
+          <a class="btn {% if selected_status == 'REVIEWED' %}active{% endif %}" href="/?page=signals&amp;status=REVIEWED&amp;portfolio={{ selected_portfolio }}">REVIEWED</a>
+          <a class="btn {% if selected_status == 'IGNORED' %}active{% endif %}" href="/?page=signals&amp;status=IGNORED&amp;portfolio={{ selected_portfolio }}">IGNORED</a>
+          <a class="btn {% if selected_status == 'ALL' %}active{% endif %}" href="/?page=signals&amp;status=ALL&amp;portfolio={{ selected_portfolio }}">ALL</a>
         </div>
       </div>
       {% if signals %}
@@ -550,7 +556,7 @@
               <td>
                 <div class="inline-form">
                   <button type="button" class="btn btn-primary" onclick="loadChart('{{ s.symbol }}', {{ s.stop_loss or 'null' }})">Chart</button>
-                  {% if s.signal_type == 'ENTRY' and s.status == 'NEW' %}
+                  {% if s.signal_type == 'ENTRY' and s.portfolio_status == 'NEW' %}
                   <form method="post" action="/paper/buy" class="inline-form paper-buy-form">
                     <input type="hidden" name="signal_id" value="{{ s.signal_id }}" />
                     <input type="hidden" name="symbol" value="{{ s.symbol }}" />
@@ -564,9 +570,10 @@
                     <button type="submit" class="btn btn-primary">Paper Buy</button>
                   </form>
                   {% endif %}
-                  {% if s.status == 'NEW' %}
+                  {% if s.portfolio_status == 'NEW' %}
                   <form method="post" action="/signals/{{ s.signal_id }}/status" style="display:inline;">
                     <input type="hidden" name="status" value="IGNORED" />
+                    <input type="hidden" name="portfolio" value="{{ selected_portfolio }}" />
                     <button type="submit" class="btn">Ignore</button>
                   </form>
                   {% endif %}

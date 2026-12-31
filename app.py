@@ -81,7 +81,7 @@ def _query_all(sql: str, params: tuple = ()) -> list[dict]:
         return [dict(r) for r in rows]
 
 
-def _load_symbol_table() -> list[dict]:
+def _load_symbol_table(portfolio_id: str = DEFAULT_PORTFOLIO) -> list[dict]:
     """Return every persisted row from the configured default symbol table."""
     try:
         rows = _query_all(
@@ -95,36 +95,65 @@ def _load_symbol_table() -> list[dict]:
                        ) AS row_number
                 FROM {DEFAULT_SCAN_TABLE} AS t
                 WHERE script_name = ? AND status = 'ACTV'
+                  AND EXISTS (
+                      SELECT 1 FROM paper_portfolio_symbols m
+                      WHERE m.portfolio_id = ? AND m.symbol = t.bse_symbol
+                  )
             )
             SELECT bse_symbol, company, bse_code, market_cap, status, last_seen, screener_url, screener_rank
                    ,(SELECT signal_type FROM signals_log s WHERE s.symbol = t.bse_symbol
+                     AND EXISTS (SELECT 1 FROM paper_portfolio_symbols m
+                                 WHERE m.portfolio_id = ? AND m.symbol = t.bse_symbol)
                      ORDER BY s.date DESC, s.signal_id DESC LIMIT 1) AS latest_signal_type
                    ,(SELECT date FROM signals_log s WHERE s.symbol = t.bse_symbol
+                     AND EXISTS (SELECT 1 FROM paper_portfolio_symbols m
+                                 WHERE m.portfolio_id = ? AND m.symbol = t.bse_symbol)
                      ORDER BY s.date DESC, s.signal_id DESC LIMIT 1) AS latest_signal_date
                    ,(SELECT entry_date FROM positions p WHERE p.symbol = t.bse_symbol
+                     AND p.portfolio_id = ?
                      ORDER BY p.entry_date DESC, p.trade_id DESC LIMIT 1) AS latest_buy_date
                    ,(SELECT exit_date FROM positions p WHERE p.symbol = t.bse_symbol
                      AND p.exit_date IS NOT NULL
+                     AND p.portfolio_id = ?
                      ORDER BY p.exit_date DESC, p.trade_id DESC LIMIT 1) AS latest_sell_date
+                   ,(SELECT entry_date FROM paper_trades p WHERE p.symbol = t.bse_symbol
+                     AND p.portfolio_id = ?
+                     ORDER BY p.entry_date DESC, p.trade_id DESC LIMIT 1) AS latest_paper_buy_date
+                   ,(SELECT exit_date FROM paper_trades p WHERE p.symbol = t.bse_symbol
+                     AND p.exit_date IS NOT NULL AND p.portfolio_id = ?
+                     ORDER BY p.exit_date DESC, p.trade_id DESC LIMIT 1) AS latest_paper_sell_date
             FROM ranked_scripts AS t
             WHERE row_number = 1
             ORDER BY market_cap IS NULL, market_cap DESC,
                      screener_rank IS NULL, screener_rank, bse_symbol
             """,
-            ("update_test_symbols",),
+            (
+                "update_test_symbols",
+                portfolio_id,
+                portfolio_id,
+                portfolio_id,
+                portfolio_id,
+                portfolio_id,
+                portfolio_id,
+                portfolio_id,
+            ),
         )
         for row in rows:
             events = []
             if row.get("latest_signal_date") and row.get("latest_signal_type"):
                 events.append(
-                    (row["latest_signal_date"], f"SIGNAL {row['latest_signal_type']}")
+                    (row["latest_signal_date"], 1, f"SIGNAL {row['latest_signal_type']}")
                 )
             if row.get("latest_buy_date"):
-                events.append((row["latest_buy_date"], "BUY"))
+                events.append((row["latest_buy_date"], 2, "BUY"))
             if row.get("latest_sell_date"):
-                events.append((row["latest_sell_date"], "SELL"))
+                events.append((row["latest_sell_date"], 2, "SELL"))
+            if row.get("latest_paper_buy_date"):
+                events.append((row["latest_paper_buy_date"], 3, "PAPER BUY"))
+            if row.get("latest_paper_sell_date"):
+                events.append((row["latest_paper_sell_date"], 3, "PAPER SELL"))
             if events:
-                activity_date, activity = max(events, key=lambda event: event[0])
+                activity_date, _, activity = max(events, key=lambda event: (event[0], event[1]))
                 row["last_activity"] = activity
                 row["last_activity_date"] = activity_date
             else:
@@ -134,6 +163,26 @@ def _load_symbol_table() -> list[dict]:
     except Exception:
         # The table may not exist before the first Screener sync.
         return []
+
+
+def _active_universe_count(portfolio_id: str) -> int:
+    """Count active constituents belonging to the selected paper portfolio."""
+    try:
+        rows = _query_all(
+            f"""
+            SELECT COUNT(DISTINCT t.bse_symbol) AS count
+            FROM {DEFAULT_SCAN_TABLE} AS t
+            INNER JOIN paper_portfolio_symbols m ON m.symbol = t.bse_symbol
+            WHERE t.script_name = 'update_test_symbols'
+              AND t.status = 'ACTV'
+              AND m.portfolio_id = ?
+            """,
+            (portfolio_id,),
+        )
+    except Exception:
+        # The dashboard is usable before the first Screener sync creates the table.
+        return 0
+    return int(rows[0]["count"]) if rows else 0
 
 
 def _validate_scan_table(table_name: str) -> str:
@@ -211,28 +260,33 @@ def dashboard(
     selected_page = page if page in valid_pages else "home"
     selected_portfolio = portfolio if portfolio in PORTFOLIO_IDS else DEFAULT_PORTFOLIO
 
-    if selected_status == "ALL":
-        signals = _query_all(
-            """
-            SELECT s.*, u.company_name
+    signal_sql = """
+        WITH latest_signals AS (
+            SELECT s.*,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY s.symbol, s.signal_type
+                       ORDER BY s.date DESC, s.signal_id DESC
+                   ) AS signal_row_number
             FROM signals_log s
-            LEFT JOIN universe u ON s.symbol = u.symbol
-            ORDER BY s.date DESC, s.signal_id DESC
-            LIMIT 100
-            """
         )
-    else:
-        signals = _query_all(
-            """
-            SELECT s.*, u.company_name
-            FROM signals_log s
-            LEFT JOIN universe u ON s.symbol = u.symbol
-            WHERE s.status = ?
-            ORDER BY s.date DESC, s.signal_id DESC
-            LIMIT 100
-            """,
-            (selected_status,),
+        SELECT s.*, u.company_name,
+               COALESCE(ps.status, 'NEW') AS portfolio_status
+        FROM latest_signals s
+        LEFT JOIN universe u ON s.symbol = u.symbol
+        LEFT JOIN paper_signal_status ps
+          ON ps.signal_id = s.signal_id AND ps.portfolio_id = ?
+        WHERE s.signal_row_number = 1
+          AND EXISTS (
+            SELECT 1 FROM paper_portfolio_symbols m
+            WHERE m.portfolio_id = ? AND m.symbol = s.symbol
         )
+    """
+    signal_params: tuple = (selected_portfolio, selected_portfolio)
+    if selected_status != "ALL":
+        signal_sql += " AND COALESCE(ps.status, 'NEW') = ?"
+        signal_params += (selected_status,)
+    signal_sql += " ORDER BY s.date DESC, s.signal_id DESC LIMIT 100"
+    signals = _query_all(signal_sql, signal_params)
 
     open_positions = _query_all(
         """
@@ -255,14 +309,36 @@ def dashboard(
         else:
             pos["pnl_pct"] = None
 
-    new_signal_rows = _query_all("SELECT signal_type FROM signals_log WHERE status = 'NEW'")
+    new_signal_rows = _query_all(
+        """
+        WITH latest_signals AS (
+            SELECT s.*,
+                   ROW_NUMBER() OVER (
+                       PARTITION BY s.symbol, s.signal_type
+                       ORDER BY s.date DESC, s.signal_id DESC
+                   ) AS signal_row_number
+            FROM signals_log s
+        )
+        SELECT s.signal_type
+        FROM latest_signals s
+        LEFT JOIN paper_signal_status ps
+          ON ps.signal_id = s.signal_id AND ps.portfolio_id = ?
+        WHERE s.signal_row_number = 1
+          AND COALESCE(ps.status, 'NEW') = 'NEW'
+          AND EXISTS (
+              SELECT 1 FROM paper_portfolio_symbols m
+              WHERE m.portfolio_id = ? AND m.symbol = s.symbol
+          )
+        """,
+        (selected_portfolio, selected_portfolio),
+    )
     counts = {
         "new_signals": len(new_signal_rows),
         "new_buy_signals": sum(row["signal_type"] == "ENTRY" for row in new_signal_rows),
         "new_sell_signals": sum(row["signal_type"] != "ENTRY" for row in new_signal_rows),
         "open_positions": len(open_positions),
         "paper_open_positions": len(paper_summary["open_positions"]),
-        "active_universe": len(_query_all("SELECT 1 FROM universe WHERE is_active = 1")),
+        "active_universe": _active_universe_count(selected_portfolio),
     }
 
     default_symbol = (
@@ -291,7 +367,8 @@ def dashboard(
             "default_symbol": default_symbol,
             "default_sl": default_sl,
             "today": datetime.now().strftime("%Y-%m-%d"),
-            "scripts": _load_symbol_table(),
+            "scripts": _load_symbol_table(selected_portfolio),
+            "selected_world": "NIFTY 200 WORLD" if selected_portfolio == "NIFTY_200_WORLD" else "NIFTY 500 WORLD",
             "default_scan_table": DEFAULT_SCAN_TABLE,
             "token_loaded": bool(os.getenv("INDSTOCKS_TOKEN", "").strip()),
             "action_id": request.query_params.get("action_id", ""),
@@ -301,8 +378,10 @@ def dashboard(
 
 
 @app.get("/api/scripts")
-def get_scripts() -> JSONResponse:
-    return JSONResponse({"scripts": _load_symbol_table()})
+def get_scripts(portfolio: str = DEFAULT_PORTFOLIO) -> JSONResponse:
+    if portfolio not in PORTFOLIO_IDS:
+        raise HTTPException(status_code=400, detail="Invalid paper portfolio")
+    return JSONResponse({"scripts": _load_symbol_table(portfolio)})
 
 
 @app.get("/api/actions/{action_id}")
@@ -462,15 +541,29 @@ def get_chart_data(symbol: str, limit: int = 365) -> JSONResponse:
 
 
 @app.post("/signals/{signal_id}/status")
-def update_signal_status(signal_id: int, status: str = Form(...)) -> RedirectResponse:
+def update_signal_status(
+    signal_id: int,
+    status: str = Form(...),
+    portfolio: str = Form(DEFAULT_PORTFOLIO),
+) -> RedirectResponse:
     target = status.upper()
     if target not in {"NEW", "REVIEWED", "IGNORED"}:
         raise HTTPException(status_code=400, detail="Invalid signal status")
+    get_paper_manager(portfolio)
     db = get_db()
     with db.get_connection() as conn:
-        conn.execute("UPDATE signals_log SET status = ? WHERE signal_id = ?", (target, signal_id))
+        conn.execute(
+            """
+            INSERT INTO paper_signal_status (portfolio_id, signal_id, status, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(portfolio_id, signal_id) DO UPDATE SET
+                status = excluded.status,
+                updated_at = excluded.updated_at
+            """,
+            (portfolio, signal_id, target, datetime.now().strftime("%Y-%m-%d")),
+        )
         conn.commit()
-    return RedirectResponse(url="/", status_code=303)
+    return RedirectResponse(url=f"/?page=signals&status={target}&portfolio={portfolio}", status_code=303)
 
 
 @app.post("/positions/open")
@@ -487,7 +580,16 @@ def open_manual_position(
     db.open_position(symbol.strip(), entry_date.strip(), float(entry_price), float(stop_loss), portfolio)
     if signal_id is not None:
         with db.get_connection() as conn:
-            conn.execute("UPDATE signals_log SET status = 'REVIEWED' WHERE signal_id = ?", (signal_id,))
+            conn.execute(
+                """
+                INSERT INTO paper_signal_status (portfolio_id, signal_id, status, updated_at)
+                VALUES (?, ?, 'REVIEWED', ?)
+                ON CONFLICT(portfolio_id, signal_id) DO UPDATE SET
+                    status = excluded.status,
+                    updated_at = excluded.updated_at
+                """,
+                (portfolio, signal_id, datetime.now().strftime("%Y-%m-%d")),
+            )
             conn.commit()
     return RedirectResponse(url=f"/?portfolio={portfolio}", status_code=303)
 
