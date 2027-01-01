@@ -121,6 +121,14 @@ class DatabaseManager:
                     FOREIGN KEY (portfolio_id) REFERENCES paper_portfolios(portfolio_id)
                 );
 
+                CREATE TABLE IF NOT EXISTS paper_signal_status (
+                    portfolio_id TEXT NOT NULL,
+                    signal_id INTEGER NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('NEW', 'REVIEWED', 'IGNORED')),
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (portfolio_id, signal_id)
+                );
+
                 CREATE TABLE IF NOT EXISTS paper_trades (
                     trade_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     signal_id INTEGER,
@@ -200,6 +208,16 @@ class DatabaseManager:
                 VALUES ('NIFTY_200_WORLD', 'NIFTY_200_WORLD', ?, ?, ?)
                 """,
                 (INITIAL_CAPITAL, INITIAL_CAPITAL, now),
+            )
+            cursor.execute(
+                """
+                INSERT OR IGNORE INTO paper_signal_status
+                (portfolio_id, signal_id, status, updated_at)
+                SELECT 'NIFTY_500_WORLD', signal_id, status, ?
+                FROM signals_log
+                WHERE status IN ('NEW', 'REVIEWED', 'IGNORED')
+                """,
+                (now,),
             )
             for table_name in ("paper_trades", "paper_ledger", "positions"):
                 columns = {
@@ -574,6 +592,19 @@ class DatabaseManager:
         with self.get_connection() as conn:
             rows = conn.execute("SELECT * FROM positions WHERE state = 'OPEN'").fetchall()
             return [dict(r) for r in rows]
+
+    def get_open_paper_symbols(self) -> list[str]:
+        """Return distinct symbols requiring paper-exit history evaluation."""
+        with self.get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT symbol
+                FROM paper_trades
+                WHERE status = 'OPEN'
+                ORDER BY symbol
+                """
+            ).fetchall()
+        return [row["symbol"] for row in rows]
 
     def get_last_ohlcv_date(self, symbol: str) -> str | None:
         with self.get_connection() as conn:

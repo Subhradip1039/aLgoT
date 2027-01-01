@@ -1,0 +1,12 @@
+[Unit]
+Description=Start the aLgoT scaffold server once at user startup
+After=default.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/mnt/ntfs-test/aLgoT
+ExecStart=/bin/bash /mnt/ntfs-test/aLgoT/restart_scaffold.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=default.target

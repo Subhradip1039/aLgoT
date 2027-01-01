@@ -18,7 +18,7 @@ Extend the local **Hybrid 9-21-50 Swing Signal System** (`data/trading_signals.d
 
 ## 2. Indian Equity Delivery (CNC) Statutory & Brokerage Charge Schedule
 
-Every simulated **BUY** and **SELL** leg calculates exact transaction costs before debiting or crediting `paper_wallet` so net returns match live Indian retail brokerage conditions.
+Every simulated **BUY** and **SELL** leg calculates exact transaction costs before debiting or crediting the selected row in `paper_portfolios` so net returns match live Indian retail brokerage conditions.
 
 | Charge Component | Buy Leg (CNC Delivery) | Sell Leg (CNC Delivery) | Calculation Basis & Notes |
 | :--- | :--- | :--- | :--- |
@@ -59,11 +59,16 @@ Every simulated **BUY** and **SELL** leg calculates exact transaction costs befo
 each profile. `paper_trades`, `paper_ledger`, and legacy manual `positions`
 carry `portfolio_id`; existing paper state is assigned to `NIFTY_500_WORLD`
 and `NIFTY_200_WORLD` is initialized with fresh ₹5,00,000 capital.
+`paper_signal_status` keeps review, ignore, and paper-buy status separate per
+portfolio while the generated technical signal remains shared.
 
-Add three parameterized tables to `DatabaseManager.init_db()` while keeping `signals_log`, `daily_ohlcv`, and `test_symbols_nifty200` intact:
+`DatabaseManager.init_db()` creates the following portfolio tables while keeping
+`signals_log` and `daily_ohlcv` shared. `paper_wallet` remains as a compatibility
+table for the original single-wallet implementation; `paper_portfolios` is the
+authoritative wallet table used by the application.
 
 ```sql
--- 1. Virtual Wallet State (Single-Row Ledger)
+-- Compatibility wallet for the original default portfolio.
 CREATE TABLE IF NOT EXISTS paper_wallet (
     wallet_id INTEGER PRIMARY KEY CHECK (wallet_id = 1),
     initial_capital REAL NOT NULL DEFAULT 500000.00,
@@ -71,7 +76,33 @@ CREATE TABLE IF NOT EXISTS paper_wallet (
     updated_at TEXT NOT NULL
 );
 
--- 2. Paper Portfolio Trades (Open & Closed Positions)
+-- One wallet per independent paper portfolio.
+CREATE TABLE IF NOT EXISTS paper_portfolios (
+    portfolio_id TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL UNIQUE,
+    initial_capital REAL NOT NULL DEFAULT 500000.00,
+    available_cash REAL NOT NULL DEFAULT 500000.00,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS paper_portfolio_symbols (
+    portfolio_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (portfolio_id, symbol),
+    FOREIGN KEY (portfolio_id) REFERENCES paper_portfolios(portfolio_id)
+);
+
+CREATE TABLE IF NOT EXISTS paper_signal_status (
+    portfolio_id TEXT NOT NULL,
+    signal_id INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('NEW', 'REVIEWED', 'IGNORED')),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (portfolio_id, signal_id)
+);
+
+-- Paper Portfolio Trades (Open & Closed Positions).
 CREATE TABLE IF NOT EXISTS paper_trades (
     trade_id INTEGER PRIMARY KEY AUTOINCREMENT,
     signal_id INTEGER,
@@ -92,22 +123,25 @@ CREATE TABLE IF NOT EXISTS paper_trades (
     net_sell_proceeds REAL,
     realized_pnl REAL,
     return_pct REAL,
+    portfolio_id TEXT NOT NULL DEFAULT 'NIFTY_500_WORLD',
     status TEXT NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'CLOSED'))
 );
 
--- 3. Immutable Wallet Cash-Flow Ledger (For XIRR & Audit Trail)
+-- Immutable portfolio cash-flow ledger (for XIRR and audit trail).
 CREATE TABLE IF NOT EXISTS paper_ledger (
     ledger_id INTEGER PRIMARY KEY AUTOINCREMENT,
     txn_date TEXT NOT NULL,
     txn_type TEXT NOT NULL CHECK (txn_type IN ('DEPOSIT', 'BUY_DEBIT', 'SELL_CREDIT', 'RESET')),
     trade_id INTEGER,
     symbol TEXT,
+    portfolio_id TEXT NOT NULL DEFAULT 'NIFTY_500_WORLD',
     amount REAL NOT NULL,         -- Negative for outflows/buys, Positive for deposits/sells
     balance_after REAL NOT NULL,
     notes TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_paper_trades_status ON paper_trades(status, symbol);
+CREATE INDEX IF NOT EXISTS idx_paper_trades_portfolio ON paper_trades(portfolio_id, status);
 CREATE INDEX IF NOT EXISTS idx_paper_ledger_date ON paper_ledger(txn_date);
 ```
 
@@ -236,9 +270,9 @@ def compute_xirr(cashflows: list[tuple[str, float]], guess: float = 0.15) -> flo
 ### Step 1: Buy Execution (Portal UI -> `POST /paper/buy`)
 1. User clicks **Paper Buy** on an `ENTRY` signal in the dashboard (default allocation e.g. `20%` of initial capital = `₹1,00,000` per slot, `qty = int(allocation // entry_price)`).
 2. System calculates `buy_charges = calculate_delivery_charges(entry_price, qty, "BUY")`.
-3. Validates `paper_wallet.available_cash >= buy_charges["net_amount"]` and prevents duplicate open positions in the same `symbol`.
+3. Validates the selected `paper_portfolios.available_cash >= buy_charges["net_amount"]` and prevents duplicate open positions in the same portfolio and `symbol`.
 4. Atomically in SQLite:
-   * Deducts `net_amount` from `paper_wallet.available_cash`.
+   * Deducts `net_amount` from the selected `paper_portfolios.available_cash`.
    * Inserts row into `paper_trades` (`status = 'OPEN'`).
    * Appends `BUY_DEBIT` entry to `paper_ledger`.
    * Marks `signals_log.status = 'REVIEWED'`.
@@ -253,7 +287,7 @@ def compute_xirr(cashflows: list[tuple[str, float]], guess: float = 0.15) -> flo
      * Compute `realized_pnl = sell_charges["net_amount"] - trade["net_buy_cost"]`.
      * Compute `return_pct = (realized_pnl / trade["net_buy_cost"]) * 100`.
      * Update `paper_trades` (`status = 'CLOSED'`, `exit_date`, `exit_price`, `exit_reason`, `realized_pnl`, `return_pct`).
-     * Credit `sell_charges["net_amount"]` back to `paper_wallet.available_cash` and log `SELL_CREDIT` in `paper_ledger`.
+     * Credit `sell_charges["net_amount"]` back to the selected `paper_portfolios.available_cash` and log `SELL_CREDIT` in `paper_ledger`.
      * Record the exit signal in `signals_log` for full auditability.
 
 ---
@@ -264,10 +298,10 @@ def compute_xirr(cashflows: list[tuple[str, float]], guess: float = 0.15) -> flo
 | Method & Path | Purpose |
 | :--- | :--- |
 | `GET /` | Main dashboard displaying Wallet KPIs, `NEW` Buy Signals with **Paper Buy** forms, Open Paper Positions (live MTM), and Closed Trade History |
-| `POST /paper/buy` | Validates available wallet balance, computes buy brokerage/STT/stamp duty, opens `paper_trades` position, and debits `paper_wallet` |
-| `POST /paper/sell/{trade_id}` | Allows manual early exit from the portal at latest close price, deducting sell brokerage/STT/DP charges and crediting wallet |
-| `POST /paper/reset` | Resets virtual wallet back to `₹5,00,000.00` (with confirmation) for fresh strategy testing |
-| `GET /api/paper/summary` | Returns JSON metrics: `initial_capital`, `available_cash`, `invested_value`, `current_holdings_value`, `total_equity`, `realized_pnl`, `unrealized_pnl`, `total_charges_paid`, `net_return_pct`, `win_rate_pct`, and `xirr_pct` |
+| `POST /paper/buy?portfolio=...` | Validates the selected portfolio balance, computes buy brokerage/STT/stamp duty, opens a `paper_trades` position, and debits `paper_portfolios` |
+| `POST /paper/sell/{trade_id}?portfolio=...` | Allows manual early exit for the selected portfolio, deducting sell brokerage/STT/DP charges and crediting its wallet |
+| `POST /paper/reset?portfolio=...` | Resets the selected virtual portfolio to `₹5,00,000.00` with confirmation |
+| `GET /api/paper/summary?portfolio=...` | Returns JSON metrics for the selected portfolio: `initial_capital`, `available_cash`, `invested_value`, `current_holdings_value`, `total_equity`, `realized_pnl`, `unrealized_pnl`, `total_charges_paid`, `net_return_pct`, `win_rate_pct`, and `xirr_pct` |
 
 ### Top-Level Dashboard Metric Cards
 1. **Total Portfolio Value:** `Available Cash + Current Market Value of Open Positions` (e.g., `₹5,24,610.50`)
@@ -280,6 +314,6 @@ def compute_xirr(cashflows: list[tuple[str, float]], guess: float = 0.15) -> flo
 
 ## 7. Implementation Sequence
 1. **`src/paper_engine.py`:** Add `calculate_delivery_charges()`, `compute_xirr()`, and `PaperPortfolioManager` (atomic buy, auto-exit evaluation, manual close, and KPI aggregation).
-2. **`src/db_manager.py`:** Add `paper_wallet` (seeded with `₹5,00,000`), `paper_trades`, and `paper_ledger` tables to `init_db()`.
+2. **`src/db_manager.py`:** Create the compatibility `paper_wallet` table and the authoritative multi-portfolio tables (`paper_portfolios`, `paper_portfolio_symbols`, `paper_signal_status`, `paper_trades`, and `paper_ledger`) in `init_db()`.
 3. **`run_daily.py`:** Hook `PaperPortfolioManager.process_automated_exits()` right after `sync_history()` so open paper positions automatically close on `EXIT` signals.
 4. **`app.py` & `templates/dashboard.html`:** Add the Virtual Wallet KPI banner, **Paper Buy** action on `ENTRY` signals (with live fee preview), **Open Paper Positions** table with MTM P&L, and **Closed Trades Ledger**.

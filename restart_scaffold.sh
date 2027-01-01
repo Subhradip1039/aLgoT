@@ -8,9 +8,13 @@ PORT="8000"
 LOG_FILE="$APP_DIR/uvicorn.log"
 PATTERN="uvicorn $APP_MODULE"
 
-# Optional: Specify your Conda environment's uvicorn binary directly if running outside an active shell
-# UVICORN_BIN="$HOME/anaconda3/envs/py3_env/bin/uvicorn"
-UVICORN_BIN="uvicorn"
+PYTHON_BIN="$APP_DIR/.venv/bin/python"
+
+if [[ ! -x "$PYTHON_BIN" ]]; then
+    echo "Error: project virtual environment is unavailable: $PYTHON_BIN"
+    echo "Create or repair .venv, then install the project dependencies."
+    exit 1
+fi
 
 cd "$APP_DIR" || exit 1
 
@@ -38,7 +42,7 @@ else
 fi
 
 echo "Starting Uvicorn in background..."
-nohup "$UVICORN_BIN" "$APP_MODULE" --host "$HOST" --port "$PORT" > "$LOG_FILE" 2>&1 &
+nohup "$PYTHON_BIN" -m uvicorn "$APP_MODULE" --host "$HOST" --port "$PORT" > "$LOG_FILE" 2>&1 &
 
 sleep 2
 

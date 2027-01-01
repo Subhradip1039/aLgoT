@@ -33,7 +33,7 @@ updated when callers explicitly invoke ``run_pipeline(auto_track_paper=True)``.
 
 Example::
 
-    # INDSTOCKS_TOKEN must already be available in py3_env.
+    # INDSTOCKS_TOKEN must already be available in the process environment.
     export INDSTOCKS_TOKEN="<IND_TOKEN>"
     python run_daily.py
     python run_daily.py --table-name test_symbols_niftyFLAT
@@ -54,7 +54,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 from db_manager import DatabaseManager
 from bse_client import BSECorporateActionError, BSECorporateActionsClient
 from indmoney_client import INDmoneyClient, IndmoneyAPIError
-from paper_engine import PaperPortfolioManager
+from paper_engine import PORTFOLIO_IDS, PaperPortfolioManager
 from signal_engine import evaluate_entry_signal, evaluate_exit_signal
 
 
@@ -158,9 +158,37 @@ def _corporate_action_adjusted_history(
 def sync_history(
     db: DatabaseManager, client: INDmoneyClient, symbols: list[str]
 ) -> dict[str, pd.DataFrame]:
-    """Sync daily OHLCV history (incremental delta or 400-row backfill) and retain 365 rows."""
+    """Sync OHLCV history and retain 365 rows.
+
+    The first symbol acts as the batch freshness sentinel. If its persisted
+    latest candle is already dated today and it has sufficient history, the
+    whole batch is loaded from SQLite without any INDmoney request. Otherwise,
+    every symbol in the batch is refreshed; symbols with insufficient history
+    use the normal 400-row backfill.
+    """
     backfill_symbols: list[str] = []
     delta_groups: dict[str, list[str]] = {}
+    current_date = datetime.now().astimezone().strftime("%Y-%m-%d")
+
+    if not symbols:
+        return {}
+
+    first_symbol = symbols[0]
+    first_existing = db.load_ohlcv_df(first_symbol, limit=OHLCV_RETENTION_ROWS)
+    first_last_date = db.get_last_ohlcv_date(first_symbol)
+    if (
+        first_last_date is not None
+        and first_last_date >= current_date
+        and len(first_existing) >= MIN_ENTRY_ROWS
+    ):
+        print(
+            f"[DATA] {first_symbol}: latest persisted candle is {first_last_date}; "
+            f"skipping INDmoney fetch for all {len(symbols)} symbols"
+        )
+        return {
+            symbol: db.load_ohlcv_df(symbol, limit=OHLCV_RETENTION_ROWS)
+            for symbol in symbols
+        }
 
     for symbol in symbols:
         existing = db.load_ohlcv_df(symbol, limit=OHLCV_RETENTION_ROWS)
@@ -290,7 +318,11 @@ def run_pipeline(
         return
 
     client = INDmoneyClient()
-    client.validate_bse_codes([symbol.removeprefix("BSE_") for symbol in symbols])
+    # Preserve shared OHLCV history for the scan and every open paper trade.
+    history_symbols = sorted(set(symbols) | set(db.get_open_paper_symbols()))
+    client.validate_bse_codes(
+        [symbol.removeprefix("BSE_") for symbol in history_symbols]
+    )
     try:
         market_caps = client.get_market_caps(symbols)
         updated_market_caps = db.update_market_caps(
@@ -303,14 +335,16 @@ def run_pipeline(
         print(f"[WARN] Market-cap refresh failed; continuing signal scan: {exc}")
     print("[INFO] Universe validated; running Hybrid 9-21-50 swing scan (no index regime gate)")
 
-    history = sync_history(db, client, symbols)
+    history = sync_history(db, client, history_symbols)
     paper_manager = PaperPortfolioManager(db)
-    paper_exits = paper_manager.process_automated_exits(history)
-    for paper_exit in paper_exits:
-        print(
-            f"[PAPER] Auto-closed {paper_exit['symbol']} at exit signal; "
-            f"realized P&L ₹{paper_exit['pnl']:.2f}"
-        )
+    for portfolio_id in PORTFOLIO_IDS:
+        paper_exits = paper_manager.process_automated_exits(history, portfolio_id)
+        for paper_exit in paper_exits:
+            print(
+                f"[PAPER] Auto-closed {paper_exit['symbol']} "
+                f"({paper_exit['portfolio_id']}) at exit signal; "
+                f"realized P&L ₹{paper_exit['pnl']:.2f}"
+            )
     open_positions = db.get_open_positions()
     open_by_symbol = {position["symbol"]: position for position in open_positions}
     generated_signals: list[dict] = []

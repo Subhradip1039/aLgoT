@@ -14,26 +14,37 @@ This project generates signals only. It does not place broker orders.
 ## Requirements
 
 - Python 3.10+
-- Conda environment (the development environment is named `py3_env`)
+- Python virtual environment at `.venv` (preferred for local runs and cron)
 - An INDmoney/INDstocks token in `INDSTOCKS_TOKEN`
 - A Screener.in login session for constituent scraping, when required
 
-Install the Python dependencies in the active environment:
+Install the Python dependencies in the repository virtual environment:
 
 ```bash
-pip install fastapi uvicorn jinja2 python-multipart pandas numpy requests playwright
-playwright install chromium
+./.venv/bin/python -m pip install -r requirements.txt
+./.venv/bin/python -m playwright install chromium
 ```
 
 ## Run the dashboard
 
 ```bash
-conda activate py3_env
 export INDSTOCKS_TOKEN="<your-token>"
-uvicorn app:app --reload --port 8000
+./.venv/bin/python -m uvicorn app:app --reload --port 8000
 ```
 
 Open <http://127.0.0.1:8000/>.
+
+To start or restart the dashboard in the background using the repository
+virtual environment:
+
+```bash
+./restart_scaffold.sh
+tail -f uvicorn.log
+```
+
+The script uses `./.venv/bin/python -m uvicorn`, writes output to
+`uvicorn.log`, and stops any existing dashboard process before starting a new
+one. It exits with an explanatory error if `.venv/bin/python` is unavailable.
 
 The default symbol table is `test_symbols_niftyFLAT`. The dashboard also lets
 you select another existing table or synchronize a different Screener index.
@@ -41,8 +52,15 @@ you select another existing table or synchronize a different Screener index.
 ## Run the daily scan
 
 ```bash
-python run_daily.py --table-name test_symbols_niftyFLAT
+./.venv/bin/python run_daily.py --table-name test_symbols_niftyFLAT
 ```
+
+`INDSTOCKS_TOKEN` expires daily in the current operating setup. Refresh it
+before the scheduled scan and load it from a protected, Git-ignored runtime
+environment file (for example, `.env.runtime`); the dashboard token form keeps
+the token only in the server process and does not update cron's environment.
+For cron, use absolute paths and load the runtime file before invoking
+`./.venv/bin/python`.
 
 The SQLite database is intentionally local and ignored by Git. Create or use
 `data/trading_signals.db` locally before running the dashboard or scan.

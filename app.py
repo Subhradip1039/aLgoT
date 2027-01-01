@@ -4,7 +4,7 @@ Reads and updates ``data/trading_signals.db`` to review ``NEW`` signals, inspect
 9/21/50 EMA charts, and record manual position entries/exits. Does not place
 broker orders or modify live market data.
 
-Usage (inside py3_env)::
+Usage (inside the repository ``.venv``)::
 
     pip install fastapi uvicorn jinja2 python-multipart
     uvicorn app:app --reload --port 8000
@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import re
+import sqlite3
 import sys
 import uuid
 from contextlib import redirect_stdout
@@ -160,9 +161,11 @@ def _load_symbol_table(portfolio_id: str = DEFAULT_PORTFOLIO) -> list[dict]:
                 row["last_activity"] = "-"
                 row["last_activity_date"] = ""
         return rows
-    except Exception:
-        # The table may not exist before the first Screener sync.
-        return []
+    except sqlite3.OperationalError as exc:
+        if "no such table:" in str(exc):
+            # The table may not exist before the first Screener sync.
+            return []
+        raise
 
 
 def _active_universe_count(portfolio_id: str) -> int:
@@ -179,9 +182,11 @@ def _active_universe_count(portfolio_id: str) -> int:
             """,
             (portfolio_id,),
         )
-    except Exception:
-        # The dashboard is usable before the first Screener sync creates the table.
-        return 0
+    except sqlite3.OperationalError as exc:
+        if "no such table:" in str(exc):
+            # The dashboard is usable before the first Screener sync creates the table.
+            return 0
+        raise
     return int(rows[0]["count"]) if rows else 0
 
 

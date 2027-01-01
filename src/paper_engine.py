@@ -177,7 +177,16 @@ class PaperPortfolioManager:
                 (entry_date, trade_id, symbol, self.portfolio_id, -charges["net_amount"], balance, "Paper CNC buy"),
             )
             if signal_id is not None:
-                conn.execute("UPDATE signals_log SET status = 'REVIEWED' WHERE signal_id = ?", (signal_id,))
+                conn.execute(
+                    """
+                    INSERT INTO paper_signal_status (portfolio_id, signal_id, status, updated_at)
+                    VALUES (?, ?, 'REVIEWED', ?)
+                    ON CONFLICT(portfolio_id, signal_id) DO UPDATE SET
+                        status = excluded.status,
+                        updated_at = excluded.updated_at
+                    """,
+                    (self.portfolio_id, signal_id, now),
+                )
         return {"trade_id": trade_id, "charges": charges, "balance_after": balance}
 
     def sell(self, trade_id: int, exit_date: str, exit_price: float, exit_reason: str) -> dict:
@@ -227,11 +236,22 @@ class PaperPortfolioManager:
             )
         return {"trade_id": trade_id, "symbol": trade["symbol"], "pnl": pnl, "charges": charges}
 
-    def process_automated_exits(self, history: dict[str, pd.DataFrame]) -> list[dict]:
+    def process_automated_exits(
+        self,
+        history: dict[str, pd.DataFrame],
+        portfolio_id: str | None = None,
+    ) -> list[dict]:
         """Close open paper trades when the strategy emits an exit signal."""
+        if portfolio_id is not None and portfolio_id not in PORTFOLIO_IDS:
+            raise ValueError(f"Unknown paper portfolio: {portfolio_id}")
         closed: list[dict] = []
         with self.db.get_connection() as conn:
-            trades = [dict(row) for row in conn.execute("SELECT * FROM paper_trades WHERE status = 'OPEN'").fetchall()]
+            query = "SELECT * FROM paper_trades WHERE status = 'OPEN'"
+            params: tuple[str, ...] = ()
+            if portfolio_id is not None:
+                query += " AND portfolio_id = ?"
+                params = (portfolio_id,)
+            trades = [dict(row) for row in conn.execute(query, params).fetchall()]
         for trade in trades:
             frame = history.get(trade["symbol"], pd.DataFrame())
             signal = evaluate_exit_signal(frame, float(trade["stop_loss"])) if not frame.empty else None
@@ -252,7 +272,7 @@ class PaperPortfolioManager:
                         signal["close_price"], trade["stop_loss"], signal["reason"],
                     ),
                 )
-            closed.append(result | {"reason": signal["reason"]})
+            closed.append(result | {"portfolio_id": trade["portfolio_id"], "reason": signal["reason"]})
         return closed
 
     def reset(self) -> None:

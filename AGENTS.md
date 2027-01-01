@@ -39,7 +39,7 @@
 - Entry stop-loss is `max(close * 0.95, ema21 * 0.985)`.
 - Exit evaluation must retain stop-loss breach, two consecutive closes below the 9 EMA, and a high-volume close below the 21 EMA.
 - The current 9-21-50 strategy intentionally omits a separate Nifty 50 regime gate; exits remain independent of entry conditions.
-- Paper-trading state is isolated in `paper_wallet`, `paper_trades`, and `paper_ledger`. The daily pipeline automatically evaluates and closes open paper trades after OHLCV sync; this does not place broker orders. The existing `auto_track_paper` flag continues to control legacy `positions` updates and remains `False` for the normal entry point.
+- Paper-trading state is isolated in `paper_portfolios`, `paper_portfolio_symbols`, `paper_signal_status`, `paper_trades`, and `paper_ledger`; `paper_wallet` remains a compatibility table for the original default portfolio. The daily pipeline syncs shared OHLCV history, then evaluates open paper trades per portfolio; this does not place broker orders. The existing `auto_track_paper` flag continues to control legacy `positions` updates and remains `False` for the normal entry point.
 
 ## Commands and verification
 
